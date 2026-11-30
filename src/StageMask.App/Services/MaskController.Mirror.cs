@@ -30,8 +30,16 @@ internal sealed partial class MaskController
 
     /// <summary>共有用ミラーの状態(操作パネルの表示用)。OFF なら null</summary>
     public string? ShareMirrorStatus => _mirror is null ? null
-        : _mirrorHealthy ? $"共有用ミラー: 表示中(取り込み元 {_mirrorSource?.DisplayName}。自分の画面では枠だけを表示)"
+        : _mirrorHealthy ? $"共有用ミラー: 表示中(取り込み元 {_mirrorSource?.DisplayName}。自分の画面では枠だけを表示){MirrorScaleText()}"
         : $"共有用ミラー: 一時停止中({_mirrorBlankReason})。通常のマスク表示に戻しています";
+
+    private string MirrorScaleText()
+    {
+        var scale = _mirror?.DisplayScale ?? 0;
+        if (scale <= 0) return "";
+        if (Math.Abs(scale - 1) < 0.01) return "  表示倍率 100%(等倍)";
+        return $"  表示倍率 {scale * 100:0}%(取り込み元と表示先の解像度が違うため{(scale < 1 ? "縮小" : "拡大")}しています。文字が少しぼやけます)";
+    }
 
     /// <summary>設定に合わせて、共有用ミラーを開始・変更・停止する。</summary>
     public void ApplyShareMirror()

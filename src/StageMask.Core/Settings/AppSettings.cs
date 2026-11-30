@@ -36,7 +36,11 @@ public enum CaptureMethod
     GraphicsCapture,
 }
 
-/// <summary>手動で配置する固定マスク。座標は仮想スクリーン上の物理ピクセル。</summary>
+/// <summary>
+/// 手動で配置する固定マスク。
+/// AttachProcess が空なら、座標は仮想スクリーン上の物理ピクセル(画面に固定)。
+/// AttachProcess があれば、そのアプリのウィンドウの枠からの距離(物理ピクセル)で、ウィンドウの移動・リサイズに追従する。
+/// </summary>
 public sealed class ManualMask
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -50,6 +54,19 @@ public sealed class ManualMask
     public MaskStyle Style { get; set; } = MaskStyle.Solid;
     /// <summary>マスク上の文字・画像(共通設定を上書きする場合)</summary>
     public MaskContentOverride Content { get; set; } = new();
+    /// <summary>追従するウィンドウのアプリ(プロセス名)。空なら画面に固定</summary>
+    public string AttachProcess { get; set; } = "";
+    /// <summary>追従するウィンドウのタイトルに含まれる文字(空ならそのアプリのすべてのウィンドウ)</summary>
+    public string AttachTitle { get; set; } = "";
+    /// <summary>true なら X はウィンドウの右端からの距離(マスクの右端まで)</summary>
+    public bool AnchorRight { get; set; }
+    /// <summary>true なら Y はウィンドウの下端からの距離(マスクの下端まで)</summary>
+    public bool AnchorBottom { get; set; }
+
+    [JsonIgnore] public bool IsAttached => !string.IsNullOrWhiteSpace(AttachProcess);
+    [JsonIgnore] public string AttachLabel => IsAttached
+        ? AttachProcess + (string.IsNullOrWhiteSpace(AttachTitle) ? "" : $"「{AttachTitle}」")
+        : "(画面に固定)";
 }
 
 /// <summary>
@@ -246,6 +263,8 @@ public sealed class AppSettings
     /// 画面共有するモニターだけに絞ると、ほかの画面の取り込み・OCR を省ける。共有用ミラーの使用中は、取り込み元のモニターだけになる
     /// </summary>
     public string TargetMonitor { get; set; } = "";
+    /// <summary>全面を隠すモニター(デバイス名)。画面共有しているモニターでも、丸ごと見せたくない画面に使う</summary>
+    public List<string> MaskedMonitors { get; set; } = new();
     public HotkeySettings Hotkeys { get; set; } = new();
     public DiagnosticsSettings Diagnostics { get; set; } = new();
 }

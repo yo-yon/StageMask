@@ -329,8 +329,18 @@ internal sealed partial class MaskController : IDisposable
                 3 * Math.Max(Math.Clamp(Settings.Detection.IntervalMs, 150, 10_000), _worker.LastCycle.TotalMilliseconds) + 1500);
 
         var targetArea = TargetArea();
+        _attachedWindowRects.Clear();
         if (MasksEnabled)
         {
+            // 全面を隠すモニター。その画面にすっぽり収まるウィンドウは、取り込み・OCR も省く
+            var maskedMonitors = MaskedMonitorBounds();
+            if (maskedMonitors.Count > 0)
+            {
+                var mc = Content(null, MaskStyle.Solid);
+                foreach (var b in maskedMonitors)
+                    visuals.Add(new MaskVisual(b, MaskKind.Window, MaskStyle.Solid, null, Text: mc.Text, ContentImage: _contentImages.Get(mc.ImagePath)));
+            }
+
             // 画面全体モード: ルールのないウィンドウにも適用する、見た目・表示は共通設定のルール
             WindowRule? scanAllRule = Settings.Detection.ScanAllWindows
                 ? new WindowRule { Action = RuleAction.AutoDetect, Style = Settings.Detection.Style }
@@ -378,6 +388,7 @@ internal sealed partial class MaskController : IDisposable
                 // (共有していない画面の取り込み・OCR を省き、CPU とメモリを減らす)。位置は毎フレーム取り直すので、
                 // 別の画面から対象の画面へ動かしてきたウィンドウもすぐ対象になる
                 if (targetArea is RectD area && !w.FrameRect.IntersectsWith(area)) continue;
+                if (maskedMonitors.Any(b => b.Contains(w.FrameRect))) continue;
                 // このウィンドウより手前にあるウィンドウ。そこに重なるマスクは描かない
                 // (後ろのウィンドウのマスクが、手前のウィンドウの内容を隠してしまうため)
                 var occluders = OccludersAbove(w);
@@ -466,6 +477,11 @@ internal sealed partial class MaskController : IDisposable
             {
                 if (!m.Enabled && !EditMode) continue;
                 if (m.Width <= 0 || m.Height <= 0) continue;
+                if (m.IsAttached)
+                {
+                    AddAttachedManualMask(visuals, manualTargets, m);
+                    continue;
+                }
                 var rect = new RectD(m.X, m.Y, m.Width, m.Height);
                 ImageSource? mosaic = null;
                 if (m.Style != MaskStyle.Solid)
@@ -539,6 +555,129 @@ internal sealed partial class MaskController : IDisposable
         _renderTicks = 0;
         _maxVisuals = 0;
         return r;
+    }
+
+    // ウィンドウに追従する手動マスクの、今回の描画で使ったウィンドウの位置(編集モードでの移動・追従の解除に使う)
+    private readonly Dictionary<Guid, RectD> _attachedWindowRects = new();
+
+    /// <summary>手動マスクの追従先になれるウィンドウ(z順で手前から)。</summary>
+    private IEnumerable<WindowInfo> AttachTargets(string process, string title)
+    {
+        foreach (var raw in _windows)
+        {
+            if (raw.IsPopupLike || raw.IsMinimized) continue;
+            if (!string.Equals(raw.ProcessName, process, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!string.IsNullOrWhiteSpace(title) && raw.Title.IndexOf(title.Trim(), StringComparison.OrdinalIgnoreCase) < 0) continue;
+            var w = WindowEnumerator.RefreshGeometry(raw);
+            if (w is null || w.IsMinimized || w.FrameRect.Width < 100 || w.FrameRect.Height < 40) continue;
+            yield return w;
+        }
+    }
+
+    /// <summary>
+    /// ウィンドウに追従する手動マスクを描く。そのアプリのウィンドウが複数あれば、それぞれに描く。
+    /// 編集モードでは、いちばん手前のウィンドウのマスクだけを移動・削除の対象にする。
+    /// </summary>
+    private void AddAttachedManualMask(List<MaskVisual> visuals, List<ManualMosaicTarget> manualTargets, ManualMask m)
+    {
+        bool first = true;
+        var c = Content(m.Content, m.Style);
+        var contentImage = _contentImages.Get(c.ImagePath);
+        foreach (var w in AttachTargets(m.AttachProcess, m.AttachTitle))
+        {
+            var rect = AttachedMaskGeometry.ToScreen(m, w.FrameRect);
+            var style = first ? m.Style : MaskStyle.Solid; // モザイク・ぼかしの画像は1か所分だけ作る
+            ImageSource? mosaic = null;
+            if (first)
+            {
+                _attachedWindowRects[m.Id] = w.FrameRect;
+                if (m.Style != MaskStyle.Solid)
+                {
+                    manualTargets.Add(new ManualMosaicTarget(m.Id, rect, m.Style));
+                    _manualImages.TryGetValue(m.Id, out mosaic);
+                }
+            }
+            if (EditMode)
+            {
+                visuals.Add(first
+                    ? new MaskVisual(rect, MaskKind.Manual, style, mosaic, m.Id, Text: c.Text, ContentImage: contentImage)
+                    : new MaskVisual(rect, MaskKind.Window, style, null, Text: c.Text, ContentImage: contentImage));
+            }
+            else
+            {
+                // 手前のウィンドウに重なる部分は描かない(手前のウィンドウの内容まで隠さないように)
+                AddClipped(visuals, new MaskVisual(rect, MaskKind.Window, style, mosaic, Text: c.Text, ContentImage: contentImage), OccludersAbove(w));
+            }
+            first = false;
+        }
+    }
+
+    /// <summary>
+    /// 手動マスクを、その中心の下にあるウィンドウに追従させる。うまくいかなければ理由を返す。
+    /// </summary>
+    public string? AttachManualMask(Guid id)
+    {
+        var m = Settings.ManualMasks.FirstOrDefault(x => x.Id == id);
+        if (m is null) return "マスクが見つかりません。";
+        if (m.IsAttached) return null;
+        var screen = new RectD(m.X, m.Y, m.Width, m.Height);
+        double cx = screen.X + screen.Width / 2, cy = screen.Y + screen.Height / 2;
+        int self = Environment.ProcessId;
+        foreach (var raw in WindowEnumerator.GetWindows()) // 手前から
+        {
+            if (raw.ProcessId == self || raw.IsPopupLike || raw.IsMinimized || raw.IsToolWindow) continue;
+            var w = WindowEnumerator.RefreshGeometry(raw);
+            if (w is null || w.FrameRect.Width < 100 || w.FrameRect.Height < 40) continue;
+            if (cx < w.FrameRect.X || cx >= w.FrameRect.Right || cy < w.FrameRect.Y || cy >= w.FrameRect.Bottom) continue;
+            m.AttachProcess = w.ProcessName;
+            m.AttachTitle = "";
+            AttachedMaskGeometry.SetFromScreen(m, screen, w.FrameRect);
+            _attachedWindowRects[m.Id] = w.FrameRect;
+            OnManualMasksEdited();
+            return null;
+        }
+        return "マスクの中心の下にウィンドウが見つかりませんでした。追従させたいウィンドウの上にマスクを置いてから、もう一度チェックしてください。";
+    }
+
+    /// <summary>ウィンドウへの追従をやめ、今の位置で画面に固定する。うまくいかなければ理由を返す。</summary>
+    public string? DetachManualMask(Guid id)
+    {
+        var m = Settings.ManualMasks.FirstOrDefault(x => x.Id == id);
+        if (m is null) return "マスクが見つかりません。";
+        if (!m.IsAttached) return null;
+        RectD? window = _attachedWindowRects.TryGetValue(id, out var r) ? r : AttachTargets(m.AttachProcess, m.AttachTitle).Select(w => (RectD?)w.FrameRect).FirstOrDefault();
+        if (window is not RectD wr)
+            return $"追従先({m.AttachProcess})のウィンドウが画面に出ていないため、固定する位置を決められません。ウィンドウを表示してから、もう一度チェックを外してください。";
+        var screen = AttachedMaskGeometry.ToScreen(m, wr);
+        m.X = (int)Math.Round(screen.X);
+        m.Y = (int)Math.Round(screen.Y);
+        m.AttachProcess = "";
+        m.AttachTitle = "";
+        m.AnchorRight = m.AnchorBottom = false;
+        OnManualMasksEdited();
+        return null;
+    }
+
+    /// <summary>モニターの全面マスクを切り替えて保存する。</summary>
+    public void SetMonitorMasked(string device, bool masked)
+    {
+        Settings.MaskedMonitors.RemoveAll(x => string.Equals(x, device, StringComparison.OrdinalIgnoreCase));
+        if (masked) Settings.MaskedMonitors.Add(device);
+        RecordEvent(masked ? "モニター全面マスクON" : "モニター全面マスクOFF");
+        Save();
+        Invalidate();
+    }
+
+    /// <summary>全面を隠すモニターの範囲(物理ピクセル)。</summary>
+    private List<RectD> MaskedMonitorBounds()
+    {
+        var list = new List<RectD>();
+        if (Settings.MaskedMonitors is not { Count: > 0 } names) return list;
+        var monitors = _monitorCache ??= MonitorEnumerator.GetMonitors();
+        foreach (var n in names)
+            if (!string.IsNullOrEmpty(n) && monitors.FirstOrDefault(x => string.Equals(x.DeviceName, n, StringComparison.OrdinalIgnoreCase)) is { } mon)
+                list.Add(mon.Bounds);
+        return list;
     }
 
     private ResolvedMaskContent Content(MaskContentOverride? custom, MaskStyle style)
@@ -768,6 +907,13 @@ internal sealed partial class MaskController : IDisposable
             {
                 var m2 = Settings.ManualMasks.FirstOrDefault(x => x.Id == id);
                 if (m2 is null) return;
+                if (m2.IsAttached)
+                {
+                    // ウィンドウに追従するマスクは、ウィンドウからの距離として覚え直す
+                    if (_attachedWindowRects.TryGetValue(id, out var wr)) AttachedMaskGeometry.SetFromScreen(m2, rect, wr);
+                    OnManualMasksEdited();
+                    return;
+                }
                 m2.X = (int)Math.Round(rect.X);
                 m2.Y = (int)Math.Round(rect.Y);
                 m2.Width = (int)Math.Round(rect.Width);

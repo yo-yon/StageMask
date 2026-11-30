@@ -56,10 +56,13 @@ internal sealed class MirrorWindow : Window
         };
         _blank = new Border { Background = Brushes.Black, Child = _blankText, Visibility = Visibility.Visible };
 
-        var root = new Grid { Background = Brushes.Black };
+        var root = new Grid { Background = Brushes.Black, UseLayoutRounding = true, SnapsToDevicePixels = true };
         root.Children.Add(new Viewbox { Stretch = Stretch.Uniform, Child = _surface });
         root.Children.Add(_blank);
         Content = root;
+        _root = root;
+        root.SizeChanged += (_, _) => UpdateScalingMode();
+        DpiChanged += (_, _) => UpdateScalingMode();
         SetBlank("準備中");
     }
 
@@ -102,6 +105,30 @@ internal sealed class MirrorWindow : Window
             NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOOWNERZORDER | NativeMethods.SWP_NOZORDER);
     }
 
+    private Grid? _root;
+
+    /// <summary>
+    /// 取り込んだ画像を表示している倍率(物理ピクセルどうし)。1 なら等倍。まだ分からなければ 0。
+    /// 取り込み元と表示先のモニターの解像度が違うと、拡大・縮小するため文字が少しぼやける。
+    /// </summary>
+    public double DisplayScale { get; private set; }
+
+    /// <summary>
+    /// 等倍で表示しているときは、画素をそのまま写す(補間しない)。
+    /// 以前は常に高品質の補間をしていたため、等倍でも文字の輪郭がわずかににじんでいた。
+    /// </summary>
+    private void UpdateScalingMode()
+    {
+        if (_root is null || _surface.Width is not > 0 || _surface.Height is not > 0) return;
+        var src = PresentationSource.FromVisual(this);
+        double dx = src?.CompositionTarget?.TransformToDevice.M11 ?? 1, dy = src?.CompositionTarget?.TransformToDevice.M22 ?? 1;
+        double scale = Math.Min(_root.ActualWidth * dx / _surface.Width, _root.ActualHeight * dy / _surface.Height);
+        if (double.IsNaN(scale) || scale <= 0) return;
+        DisplayScale = scale;
+        RenderOptions.SetBitmapScalingMode(_image,
+            Math.Abs(scale - 1) < 0.01 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality);
+    }
+
     /// <summary>このウィンドウの画面上の位置(物理ピクセル)</summary>
     public RectD ScreenBounds
     {
@@ -137,6 +164,7 @@ internal sealed class MirrorWindow : Window
             _surface.Height = height;
             _masks.Width = width;
             _masks.Height = height;
+            UpdateScalingMode();
         }
         _bitmap.WritePixels(new Int32Rect(0, 0, width, height), pixels, stride, 0);
     }

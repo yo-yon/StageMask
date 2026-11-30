@@ -129,13 +129,19 @@ public sealed class SettingsStore
         if (s is null) return null;
         // null になりうるコレクション・子オブジェクトを補完
         s.ManualMasks ??= new();
+        s.MaskedMonitors ??= new();
         s.WindowRules ??= new();
         s.Detection ??= new();
         s.Detection.NgWords ??= new();
         s.Appearance ??= new();
         s.Hotkeys ??= new();
         s.Diagnostics ??= new();
-        foreach (var m in s.ManualMasks) m.Content ??= new();
+        foreach (var m in s.ManualMasks)
+        {
+            m.Content ??= new();
+            m.AttachProcess ??= "";
+            m.AttachTitle ??= "";
+        }
         foreach (var r in s.WindowRules) r.Content ??= new();
         s.Appearance.LabelImagePath ??= "";
 

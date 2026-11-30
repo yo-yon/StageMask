@@ -213,6 +213,38 @@ internal partial class MainWindow : Window
 
     private void ManualChanged(object sender, RoutedEventArgs e) => _controller.OnManualMasksEdited(listChanged: false);
 
+    private void ManualTitleChanged(object sender, RoutedEventArgs e) => _controller.OnManualMasksEdited(listChanged: true);
+
+    private void ManualAttach_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not ManualMask m) return;
+        var error = m.IsAttached ? _controller.DetachManualMask(m.Id) : _controller.AttachManualMask(m.Id);
+        if (error is not null)
+            MessageBox.Show(this, error, "StageMask", MessageBoxButton.OK, MessageBoxImage.Information);
+        ManualList.Items.Refresh(); // チェックの表示を実際の状態に合わせる
+    }
+
+    private void RefreshMaskedMonitorChoices(IReadOnlyList<MonitorInfo> monitors)
+    {
+        var selected = _controller.Settings.MaskedMonitors;
+        MaskedMonitorPanel.Children.Clear();
+        var names = monitors.Select(m => (m.DeviceName, m.DisplayName)).ToList();
+        foreach (var n in selected)
+            if (!string.IsNullOrEmpty(n) && names.All(x => !string.Equals(x.DeviceName, n, StringComparison.OrdinalIgnoreCase)))
+                names.Add((n, n + "(接続されていません)"));
+        foreach (var (device, label) in names)
+        {
+            var cb = new CheckBox
+            {
+                Content = label,
+                Margin = new Thickness(0, 2, 16, 2),
+                IsChecked = selected.Any(x => string.Equals(x, device, StringComparison.OrdinalIgnoreCase)),
+            };
+            cb.Click += (_, _) => _controller.SetMonitorMasked(device, cb.IsChecked == true);
+            MaskedMonitorPanel.Children.Add(cb);
+        }
+    }
+
     private void DeleteManual_Click(object sender, RoutedEventArgs e)
     {
         if (ManualList.SelectedItem is ManualMask m) _controller.RemoveManualMask(m.Id);
@@ -405,6 +437,7 @@ internal partial class MainWindow : Window
         var tm = _controller.Settings.TargetMonitor;
         if (!string.IsNullOrEmpty(tm) && areas.All(c => c.Device != tm))
             areas.Add(new(tm, tm + "(接続されていません)"));
+        RefreshMaskedMonitorChoices(monitors);
         TargetMonitorBox.ItemsSource = areas;
         TargetMonitorBox.SelectedValue = tm;
         MirrorSourceBox.ItemsSource = sources;

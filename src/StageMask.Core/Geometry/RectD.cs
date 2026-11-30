@@ -30,6 +30,10 @@ public readonly record struct RectD(double X, double Y, double Width, double Hei
 
     public RectD Scale(double sx, double sy) => new(X * sx, Y * sy, Width * sx, Height * sy);
 
+    /// <summary>other がこの範囲にすっぽり収まるか。</summary>
+    public bool Contains(RectD other)
+        => !IsEmpty && !other.IsEmpty && other.X >= X && other.Y >= Y && other.Right <= Right && other.Bottom <= Bottom;
+
     public bool IntersectsWith(RectD other)
         => !IsEmpty && !other.IsEmpty &&
            other.X < Right && X < other.Right && other.Y < Bottom && Y < other.Bottom;
