@@ -12,6 +12,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using StageView.Core;
+using Frame = StageView.Core.Frame;
 
 namespace StageView.App;
 
