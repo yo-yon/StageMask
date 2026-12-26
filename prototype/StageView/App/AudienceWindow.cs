@@ -32,10 +32,10 @@ internal sealed class AudienceWindow : Window
     private WriteableBitmap? _bmp;
     private Monitor? _target;
 
-    public AudienceWindow(Monitor? target)
+    public AudienceWindow(Monitor? target, bool rehearsal = false)
     {
         _target = target;
-        Title = "StageView 視聴者の画面";
+        Title = rehearsal ? "StageView リハーサル(視聴者にはこう見える)" : "StageView 視聴者の画面";
         Background = Brushes.Black;
         ShowActivated = false;
         Width = 1000; Height = 600;
@@ -44,10 +44,17 @@ internal sealed class AudienceWindow : Window
         _blank = new Border { Background = Brushes.Black, Child = _msg };
         var root = new Grid { UseLayoutRounding = true };
         root.Children.Add(new Viewbox { Child = _surface }); root.Children.Add(_blank);
+        if (rehearsal) root.Children.Add(new Border
+        {
+            Background = Brushes.Firebrick, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(14, 4, 14, 4),
+            Child = new TextBlock { Text = "リハーサル中(画面共有や録画には映りません)", Foreground = Brushes.White, FontWeight = FontWeights.Bold },
+        });
         Content = root;
         Blank("準備中");
         SourceInitialized += (_, _) =>
         {
+            // リハーサルの見本は、初めて見る文字もそのまま出る。間違って共有しても映らないようにする
+            if (rehearsal) Native.SetWindowDisplayAffinity(Handle, Native.WDA_EXCLUDEFROMCAPTURE);
             if (_target is { } t) Native.SetWindowPos(Handle, IntPtr.Zero, t.Bounds.X, t.Bounds.Y, t.Bounds.W, t.Bounds.H, 0x0010 | 0x0004);
         };
     }

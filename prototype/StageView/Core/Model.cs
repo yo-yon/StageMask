@@ -31,6 +31,8 @@ public sealed record Segment(string Text, Box Box, IReadOnlyList<Word> Words)
     /// <summary>絵が、前にきちんと読めた行と画素まで同じ。</summary>
     public bool Known { get; init; }
     public bool Unread => Key.Length == 0;
+    /// <summary>隣の行とつなげて読むと、メモの言葉になる(行の途中で折り返されたもの)。</summary>
+    public bool SplitHit { get; init; }
 }
 
 public static class TextKey
@@ -73,52 +75,169 @@ public static class Segmenter
     }
 }
 
+/// <summary>人が選んだ扱い。Undecided(自動)なら、文字の種類と見た時期から決まる。</summary>
 public enum Decision { Undecided, Show, Alias, Hide }
+
+/// <summary>自動の扱いを決めるための種類。</summary>
+public enum Kind { Normal, Sensitive, ListItem, Unreadable }
 
 public sealed class Entry
 {
     public string Text { get; set; } = "";
     public Decision Decision { get; set; }
     public string Alias { get; set; } = "";
+    public Kind Kind { get; set; }
+    /// <summary>リハーサルで見たか。</summary>
+    public bool Seen { get; set; }
+    /// <summary>同じ一覧に並んでいた文字の番号(0 は一覧ではない)。</summary>
+    public int Group { get; set; }
 }
 
-/// <summary>何を見せるか。「見せる」と決めた文字だけがそのまま出る。決めていない文字は、必ず読めない形になる。</summary>
+/// <summary>
+/// 何を見せるか。上から順に当てはめる。
+/// 1. メモの言葉を含む → 必ず隠す  2. 人が選んだ扱い  3. メール・URL・長い英数字、開いて出てきた一覧、読めない文字 → 隠す
+/// 4. リハーサルで見た普通の文字 → 見せる(Strict なら隠す)  5. 見ていない文字 → 隠す
+/// </summary>
 public sealed class Policy
 {
     private static readonly RegexOptions O = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
     private static readonly Regex Site = new(@"https?[:;]|://|\.sharepoint|sharepoint\.|onmicrosoft|www\.|/sites/|\.com\b|\.co\.jp|\.jp\b", O);
     private static readonly Regex LongToken = new(@"[a-z0-9_\-]{20,}", O);
+    private static readonly Regex Domain = new(@"[a-z0-9\-]{2,}[.,](com|net|org|jp|io|dev|cloud|local|example|biz|info)(?![a-z])", O);
+    private static readonly Regex Number = new(@"\d[\d\-()]{8,}\d|\d{1,3}(\.\d{1,3}){3}", O);
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _siteNo = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _itemNo = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MemoTerm?> _memoHit = new(StringComparer.Ordinal);
+    private Memo _memo = Memo.Empty;
+    private int _group;
 
-    /// <summary>「まとめて見せる」の対象から外すもの(メール・URL・長い英数字)。1つずつ選べば見せられる。</summary>
+    /// <summary>自分で「見せる」にした文字だけを出す(自動では何も見せない)。</summary>
+    public bool Strict { get; set; }
+
+    public Memo Memo
+    {
+        get { lock (_gate) return _memo; }
+        set { lock (_gate) { _memo = value; _memoHit.Clear(); } }
+    }
+
+    /// <summary>自動では見せないもの(メール・URL・長い英数字・電話番号など)。1つずつ選べば見せられる。</summary>
     public static bool LooksSensitive(string text)
     {
         var k = TextKey.Of(text);
-        return IsPictureKey(k) || k.Contains('@') || Site.IsMatch(k) || LongToken.IsMatch(k);
+        return IsPictureKey(k) || k.Contains('@') || Site.IsMatch(k) || LongToken.IsMatch(k) || Domain.IsMatch(k) || Number.IsMatch(k);
     }
 
     private static bool IsPictureKey(string k) => k.StartsWith("(読めない文字", StringComparison.Ordinal);
 
     public void Set(string text, Decision d, string alias = "")
     {
-        lock (_gate) _entries[TextKey.Of(text)] = new Entry { Text = text, Decision = d, Alias = alias };
+        lock (_gate)
+        {
+            var e = GetOrAdd(text);
+            e.Decision = d; e.Alias = alias;
+        }
     }
 
-    /// <summary>画面に出てきた文字を一覧に加える。新しく加えたら true。</summary>
-    public bool Note(string text)
+    public void Restore(Entry e) { lock (_gate) { _entries[TextKey.Of(e.Text)] = e; _group = Math.Max(_group, e.Group); } }
+
+    private Entry GetOrAdd(string text)
     {
-        lock (_gate) return _entries.TryAdd(TextKey.Of(text), new Entry { Text = text });
+        var k = TextKey.Of(text);
+        if (!_entries.TryGetValue(k, out var e))
+            _entries[k] = e = new Entry { Text = text, Kind = IsPictureKey(k) ? Kind.Unreadable : LooksSensitive(text) ? Kind.Sensitive : Kind.Normal };
+        return e;
     }
 
-    public List<Entry> Snapshot() { lock (_gate) return _entries.Values.Select(e => new Entry { Text = e.Text, Decision = e.Decision, Alias = e.Alias }).ToList(); }
+    /// <summary>画面に出てきた文字を記録する。seen はリハーサル中だけ true。新しく見たものなら true を返す。</summary>
+    public bool Note(string text, bool seen)
+    {
+        lock (_gate)
+        {
+            bool fresh = !_entries.ContainsKey(TextKey.Of(text));
+            var e = GetOrAdd(text);
+            if (!seen || e.Seen) return fresh;
+            e.Seen = true;
+            return true;
+        }
+    }
 
-    public Decision DecisionOf(string key) { lock (_gate) return _entries.TryGetValue(key, out var e) ? e.Decision : Decision.Undecided; }
+    public bool IsSeen(string key) { lock (_gate) return _entries.TryGetValue(key, out var e) && e.Seen; }
+    public bool IsListItem(string key) { lock (_gate) return _entries.TryGetValue(key, out var e) && e.Group > 0; }
+
+    /// <summary>
+    /// 開いて出てきた一覧の行として記録する。先に普通の文字として見ていたものは種類を変えない
+    /// (一覧のすぐ上にある見出しや欄の文字まで巻き込まないため)。
+    /// </summary>
+    public void NoteList(IReadOnlyList<Segment> rows)
+    {
+        lock (_gate)
+        {
+            int g = rows.Select(r => _entries.TryGetValue(r.Key, out var e) ? e.Group : 0).FirstOrDefault(v => v > 0);
+            if (g == 0) g = ++_group;
+            foreach (var r in rows)
+            {
+                if (_entries.TryGetValue(r.Key, out var old) && old.Seen) continue;
+                var e = GetOrAdd(r.Text);
+                e.Group = g;
+                if (e.Kind == Kind.Normal) e.Kind = Kind.ListItem;
+            }
+        }
+    }
+
+    public List<Entry> Snapshot()
+    {
+        lock (_gate) return _entries.Values.Select(e => new Entry { Text = e.Text, Decision = e.Decision, Alias = e.Alias, Kind = e.Kind, Seen = e.Seen, Group = e.Group }).ToList();
+    }
+
+    public MemoTerm? MemoHit(string key)
+    {
+        lock (_gate)
+        {
+            if (_memo.Terms.Count == 0) return null;
+            if (!_memoHit.TryGetValue(key, out var t))
+            {
+                if (_memoHit.Count > 50_000) _memoHit.Clear();
+                _memoHit[key] = t = _memo.Match(key);
+            }
+            return t;
+        }
+    }
+
+    /// <summary>この文字をそのまま見せてよいか。</summary>
+    public bool Shows(string key)
+    {
+        if (MemoHit(key) is not null) return false;
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(key, out var e)) return false;
+            return e.Decision == Decision.Show || (e.Decision == Decision.Undecided && !Strict && e.Seen && e.Kind == Kind.Normal);
+        }
+    }
+
+    /// <summary>今の扱いと、その理由(操作パネルに出す)。</summary>
+    public string Explain(string key)
+    {
+        if (MemoHit(key) is { } m) return m.Alias.Length > 0 ? $"隠す(メモ → {m.Alias})" : "隠す(メモ)";
+        if (Shows(key)) return "見せる";
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(key, out var e)) return "隠す";
+            if (e.Decision == Decision.Alias) return e.Alias.Length > 0 ? "仮の名前" : "隠す";
+            if (e.Decision == Decision.Hide) return "隠す";
+            return e.Kind switch
+            {
+                Kind.Sensitive => "隠す(メール・URL など)",
+                Kind.ListItem => "隠す(一覧の中)",
+                Kind.Unreadable => "隠す(読めない)",
+                _ => e.Seen ? "隠す(厳しいモード)" : "隠す(本番で初めて出た)",
+            };
+        }
+    }
 
     /// <summary>文字だけで見せてよいと言えるか。1文字だけの読み取りは、別の文字列の切れ端かもしれないので認めない(絵の照合に任せる)。</summary>
-    public bool IsShown(Segment s) => s.Key.Length > 1 && DecisionOf(s.Key) == Decision.Show;
+    public bool IsShown(Segment s) => !s.SplitHit && s.Key.Length > 1 && Shows(s.Key);
 
     /// <summary>番号を振り直す。リハーサル中に付いた番号を、本番へ持ち込まないため。</summary>
     public void ResetNumbers() { lock (_gate) { _itemNo.Clear(); _siteNo.Clear(); } }
@@ -129,14 +248,15 @@ public sealed class Policy
     /// <summary>代わりに出す文字。null なら灰色の帯にする。</summary>
     public string? Substitute(Segment s)
     {
+        var memo = MemoHit(s.Key);
         lock (_gate)
         {
-            if (_entries.TryGetValue(s.Key, out var e))
-            {
-                if (e.Decision == Decision.Alias && e.Alias.Length > 0) return e.Alias;
-                if (e.Decision == Decision.Hide) return null;
-            }
+            _entries.TryGetValue(s.Key, out var e);
+            if (e is { Decision: Decision.Alias, Alias.Length: > 0 }) return e.Alias;
+            if (memo is { Alias.Length: > 0 }) return memo.Alias;
+            if (e?.Decision == Decision.Hide) return null;
             if (_itemNo.TryGetValue(s.Key, out var item)) return "項目 " + item;
+            if (memo is not null) return null;
             // 視聴者に「何の欄か」が伝わるように、形で分かるものは種類の名前にする
             if (s.Key.Contains('@')) return "user@example.com";
             if (Site.IsMatch(s.Key))

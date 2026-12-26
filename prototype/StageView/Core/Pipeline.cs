@@ -50,6 +50,8 @@ public sealed class Pipeline
         _dirtyPolicy = false;
 
         var sw = Stopwatch.StartNew();
+        // 下絵づくりは OCR の結果を使わないので、同じ1枚に対して並行して進める
+        var masks = Task.Run(() => { var sf = Composer.SafeMask(f); var un = Composer.Underlay(f, sf); return (sf, un, Composer.FlatMask(f, sf, un)); });
         var segs = sized ? _raw.Where(s => !strips.Any(b => b.Intersects(s.Box))).ToList() : new List<Segment>();
         try
         {
@@ -65,17 +67,41 @@ public sealed class Pipeline
         LastOcrMs = sw.Elapsed.TotalMilliseconds;
         _raw = segs;
         sw.Restart();
-        var safe = Composer.SafeMask(f);
-        var under = Composer.Underlay(f, safe);
-        var flat = Composer.FlatMask(f, safe, under);
-        _segs = segs = await Resolve(f, safe, flat, segs);
+        var (safe, under, flat) = await masks;
+        var before = sized ? _segs.Where(s => !s.Unread).ToList() : new List<Segment>();
+        segs = await Resolve(f, safe, flat, segs);
+        _segs = segs = MarkSplit(segs, Policy.Memo);
         bool added = false;
-        foreach (var s in segs) if (!s.Unread) added |= Policy.Note(s.Text);
+        if (Rehearsal) foreach (var g in Core.Lists.Opened(segs.Where(s => !s.Unread).ToList(), before, Policy)) Policy.NoteList(g);
+        foreach (var s in segs) if (!s.Unread) added |= Policy.Note(s.Text, Rehearsal);
         _last = Composer.Compose(f, safe, under, flat, segs, Policy, Icons, Rehearsal);
         LastComposeMs = sw.Elapsed.TotalMilliseconds;
         _prev = f;
         if (added) NewText?.Invoke();
         return _last;
+    }
+
+    /// <summary>メモの言葉が行の途中で折り返されたり、すき間で2つに分かれたりしていないか。つないで初めて見つかるものは両方隠す。</summary>
+    public static List<Segment> MarkSplit(List<Segment> segs, Memo memo)
+    {
+        if (memo.Terms.Count == 0) return segs;
+        var hit = new bool[segs.Count];
+        for (int i = 0; i < segs.Count; i++)
+        {
+            if (segs[i].Unread) continue;
+            Box a = segs[i].Box;
+            for (int j = 0; j < segs.Count; j++)
+            {
+                if (i == j || segs[j].Unread) continue;
+                Box b = segs[j].Box;
+                int h = Math.Max(a.H, b.H);
+                bool below = b.Y >= a.Bottom - h / 4 && b.Y - a.Bottom <= h && Math.Abs(a.X - b.X) <= h * 2;
+                bool right = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Y, b.Y) > h / 2 && b.X >= a.Right - 4 && b.X - a.Right <= h * 2;
+                if (!below && !right) continue;
+                if (memo.Match(segs[i].Text) is null && memo.Match(segs[j].Text) is null && memo.Match(segs[i].Text + segs[j].Text) is not null) hit[i] = hit[j] = true;
+            }
+        }
+        return segs.Select((s, i) => hit[i] ? s with { SplitHit = true } : s).ToList();
     }
 
     /// <summary>行ごとに文字を決める。前に見た絵ならその時の文字を使い、リハーサル中に読めなかった行は切り出して読み直す。</summary>

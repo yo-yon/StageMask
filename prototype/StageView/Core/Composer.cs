@@ -38,7 +38,7 @@ public static class Composer
         foreach (var s in segs)
         {
             if (s.Unread) continue; // 下絵の段階で消えている
-            if (s.Known && policy.DecisionOf(s.Key) == Decision.Show) { shown.Add(s); Copy(src, baseImg, s.Line); }
+            if (s.Known && !s.SplitHit && policy.Shows(s.Key)) { shown.Add(s); Copy(src, baseImg, s.Line); }
             else if (policy.IsShown(s) && !HasUnreadGap(s, safe, w, h)) { shown.Add(s); Copy(src, baseImg, s.Box.Inflate(2, 2).Clip(w, h)); }
             else hidden.Add(s);
         }

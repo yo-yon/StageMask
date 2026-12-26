@@ -27,6 +27,9 @@ internal static class Native
     [DllImport("kernel32.dll")] private static extern bool QueryPerformanceCounter(out long v);
     [DllImport("kernel32.dll")] private static extern bool QueryPerformanceFrequency(out long v);
 
+    [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
+    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+
     public const uint WDA_EXCLUDEFROMCAPTURE = 0x11;
 
     /// <summary>取り込み画像の時刻(SystemRelativeTime)と同じ物差しの現在時刻(100ナノ秒単位)。</summary>

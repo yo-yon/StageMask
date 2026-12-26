@@ -20,6 +20,9 @@ internal static class SelfTest
     private sealed record Item(string Text, double X, double Y, double W, double H, bool Secret);
     private static readonly JsonSerializerOptions J = new() { PropertyNameCaseInsensitive = true };
 
+    // すべて架空の名前
+    private const string MemoText = "サンプル商事 = A社\nダミー工業 = B社\n架空 次郎 = 担当者\n架空会計";
+
     public static async Task<int> RunAsync(string input, string output)
     {
         Directory.CreateDirectory(output);
@@ -28,22 +31,32 @@ internal static class SelfTest
         log.WriteLine($"OCR: {ocr.Language}  CPU: {Environment.ProcessorCount}");
         if (!ocr.Available) return 2;
         int renumbered = 0, blindLeaks = 0, leaks = 0, secrets = 0, pub = 0, pubShown = 0, unread = 0;
+        var tally = new Dictionary<string, (int L, int S, int V, int P)>();
         foreach (var dir in Directory.GetDirectories(input).OrderBy(x => x))
         {
             var files = Directory.GetFiles(dir, "*.png").OrderBy(x => x).ToList();
-            var policy = new Policy();
+            foreach (var mode in new[] { "厳しいモード", "自動", "自動+メモ" })
+            {
+            var policy = new Policy { Strict = mode == "厳しいモード" };
+            if (mode == "自動+メモ") policy.Memo = new Memo(MemoText);
+            log.WriteLine($"== {Path.GetFileName(dir)} {mode}");
             var icons = new IconMemory();
             var lines = new LineMemory();
             // リハーサル: 1枚ずつ読み、見せてよい項目(試験用の正解)に重なる文字だけを「見せる」にする
             var reh = new Pipeline(ocr.ReadAsync, policy, icons, lines) { Rehearsal = true };
-            foreach (var f in files.Where(f => Path.GetFileName(f).StartsWith("r")))
+            foreach (var f in files.Where(f => Path.GetFileName(f).StartsWith("r") || (mode == "自動+メモ" && Path.GetFileName(f).StartsWith("n"))).OrderBy(f => Path.GetFileName(f)[0] == 'n').ThenBy(f => f))
             {
                 var fr = Load(f); var items = Items(f);
                 await reh.ProcessAsync(fr);
                 foreach (var s in reh.Segments.Where(s => !s.Unread))
+                {
+                    // 自動のときは、人が選ぶのは一覧の「カスタム値の入力」1行だけ。ほかは何も操作しない
+                    if (!policy.Strict && !items.Any(i => i.Text == "カスタム値の入力" && ToBox(i).Intersects(s.Box))) continue;
                     if (!items.Any(i => i.Secret && ToBox(i).Intersects(s.Box)) && items.Any(i => !i.Secret && ToBox(i).Intersects(s.Box))) policy.Set(s.Text, Decision.Show);
+                }
             }
             policy.ResetNumbers();
+            int l0 = leaks, s0 = secrets, v0 = pubShown, p0 = pub;
             var names = new Dictionary<string, HashSet<string>>();
             var live = new Pipeline(ocr.ReadAsync, policy, icons, lines);
             // OCR が何も読めなかった場合。それでも隠すべき文字が残らないこと
@@ -54,7 +67,7 @@ internal static class SelfTest
                 var p = await live.ProcessAsync(fr);
                 var name = Path.GetFileName(dir) + "/" + Path.GetFileNameWithoutExtension(f);
                 if (p is null) { log.WriteLine($"{name}: 変化なし"); continue; }
-                Save(p, Path.Combine(output, Path.GetFileName(dir) + "_" + Path.GetFileName(f)));
+                Save(p, Path.Combine(output, Path.GetFileName(dir) + "_" + mode + "_" + Path.GetFileName(f)));
                 var q = await blind.ProcessAsync(fr);
                 foreach (var i in items)
                 {
@@ -73,13 +86,16 @@ internal static class SelfTest
                     else { pub++; if (kept > 0.9) pubShown++; else log.WriteLine($"  見せてよいが出ていない {kept:P0}: {i.Text}"); }
                 }
                 log.WriteLine($"{name} {fr.W}x{fr.H}: OCR {live.LastOcrMs:0}ms 合成 {live.LastComposeMs:0}ms 見せた {p.Shown} 置き換え {p.Replaced}");
-                foreach (var s in live.Segments.Where(s => !s.Unread)) log.WriteLine($"    [{(policy.IsShown(s) ? "見" : "隠")}] {s.Text}{(policy.IsShown(s) ? "" : "  → " + (policy.Substitute(s) ?? "帯"))}");
+                foreach (var s in live.Segments.Where(s => !s.Unread)) log.WriteLine($"    [{(policy.Shows(s.Key) ? "見" : "隠")}] {s.Text}{(policy.Shows(s.Key) ? "" : "  → " + (policy.Substitute(s) ?? "帯"))}");
             }
             var moved = names.Where(n => n.Value.Count > 1).ToList();
             renumbered += moved.Count;
             foreach (var n in moved) log.WriteLine($"  番号が変わった: {n.Key} {string.Join(" / ", n.Value)}");
             log.WriteLine($"{Path.GetFileName(dir)}: 最初の番号 {(names.Count > 0 ? names.Values.SelectMany(v => v).Min(v => int.Parse(v[3..])) : 0)}");
+            tally[mode] = (tally.GetValueOrDefault(mode).L + leaks - l0, tally.GetValueOrDefault(mode).S + secrets - s0, tally.GetValueOrDefault(mode).V + pubShown - v0, tally.GetValueOrDefault(mode).P + pub - p0);
+            }
         }
+        foreach (var (k, v) in tally) log.WriteLine($"【{k}】 漏れ {v.L}/{v.S} 件  見せてよい文字の表示 {v.V}/{v.P} 件");
         log.WriteLine($"合計: 隠すべき文字 {secrets} 件中 漏れ {leaks} 件(うち OCR が読めなかったもの {unread} 件) / 見せてよい文字 {pub} 件中 {pubShown} 件を表示");
         log.WriteLine($"番号が変わった行: {renumbered} 件");
         log.WriteLine($"OCR が1文字も読めなかった場合の漏れ: {blindLeaks} 件");

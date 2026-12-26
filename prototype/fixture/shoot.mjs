@@ -3,7 +3,7 @@ const out = process.argv[2]; const b = await chromium.launch({ channel: process.
 for (const [name, w, h, k, d] of [['z100', 1920, 1080, 1, ''], ['z125', 1536, 864, 1.25, ''], ['z150', 1280, 720, 1.5, ''], ['z200uhd', 1920, 1080, 2, ''], ['dark150', 1280, 720, 1.5, '1']]) {
   const dir = path.join(out, name); fs.mkdirSync(dir, { recursive: true });
   const pg = await (await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: k })).newPage();
-  const shots = [['r1', 'closed'], ['r2', 'open'], ['p1', 'closed'], ['p2', 'open'], ['p3', 'scroll'], ['p4', 'chosen'], ['p5', 'toast'], ['p6', 'closed']];
+  const shots = [['r1', 'closed'], ['r2', 'open'], ['n1', 'chosen'], ['n2', 'toast'], ['p1', 'closed'], ['p2', 'open'], ['p3', 'scroll'], ['p4', 'chosen'], ['p5', 'toast'], ['p6', 'closed']];
   for (const [f, s] of shots) {
     await pg.goto(pathToFileURL(path.resolve('flow.html')) + `?s=${s}&d=${d}`);
     await pg.screenshot({ path: path.join(dir, f + '.png') });

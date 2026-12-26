@@ -17,6 +17,7 @@ internal static class Program
             t.Start(); t.Join();
             return code;
         }
+        if (args.Length == 2 && args[0] == "--uitest") return UiTest.Run(args[1]);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, e) => { MessageBox.Show(e.Exception.Message, "StageView"); e.Handled = true; };
         new ControlWindow().Show();

@@ -22,7 +22,16 @@ jobs:
           npm init -y | Out-Null
           npm i playwright-core@1 --no-audit --no-fund
           node shoot.mjs ../../shots
+      - name: 操作画面の試験
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $p = Start-Process publish/StageView.exe -ArgumentList '--uitest','out' -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Output '時間切れ' }
+          Get-Content out/ui.txt -Encoding utf8
+          exit $p.ExitCode
       - name: 試験
+        if: always()
         shell: pwsh
         run: |
           $p = Start-Process publish/StageView.exe -ArgumentList '--selftest','shots','out' -Wait -PassThru
