@@ -24,6 +24,7 @@ internal sealed class Row : INotifyPropertyChanged
     };
     private Decision _d; private string _alias = "";
     public string Text { get; init; } = "";
+    public System.Windows.Media.Imaging.BitmapSource? Picture { get; init; }
     public Decision Decision { get => _d; set { if (_d == value) return; _d = value; Raise(nameof(Decision)); } }
     public string Alias { get => _alias; set { if (_alias == value) return; _alias = value; if (value.Length > 0) _d = Decision.Alias; Raise(nameof(Alias)); Raise(nameof(Decision)); } }
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -80,7 +81,7 @@ internal sealed class ControlWindow : Window
         _start.Click += (_, _) => { if (_cts is null) Start(); else Stop(); };
         top.Children.Add(Line(_start, _pause));
         top.Children.Add(_status);
-        _reh.Click += (_, _) => { _pipe.Rehearsal = _reh.IsChecked == true; _pipe.Invalidate(); };
+        _reh.Click += (_, _) => { _pipe.Rehearsal = _reh.IsChecked == true; _policy.ResetNumbers(); _pipe.Invalidate(); };
         _only.Click += (_, _) => CollectionViewSource.GetDefaultView(_rows).Refresh();
         top.Children.Add(Line(_reh, _only));
         var all = new Button { Content = "未定をまとめて「見せる」(メール・URL・長い英数字は除く)", Padding = new Thickness(10, 3, 10, 3) };
@@ -99,6 +100,11 @@ internal sealed class ControlWindow : Window
         var view = CollectionViewSource.GetDefaultView(_rows);
         view.Filter = o => _only.IsChecked != true || ((Row)o).Decision == Decision.Undecided;
         var grid = new DataGrid { ItemsSource = view, AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false, HeadersVisibility = DataGridHeadersVisibility.Column, Margin = new Thickness(12, 0, 12, 12) };
+        var pic = new FrameworkElementFactory(typeof(Image));
+        pic.SetBinding(Image.SourceProperty, new Binding(nameof(Row.Picture)));
+        pic.SetValue(FrameworkElement.MaxHeightProperty, 28.0);
+        pic.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+        grid.Columns.Add(new DataGridTemplateColumn { Header = "画面での見た目", Width = 180, CellTemplate = new DataTemplate { VisualTree = pic } });
         grid.Columns.Add(new DataGridTextColumn { Header = "画面に出てきた文字", Binding = new Binding(nameof(Row.Text)) { Mode = BindingMode.OneTime }, IsReadOnly = true, Width = new DataGridLength(1, DataGridLengthUnitType.Star) });
         var combo = new FrameworkElementFactory(typeof(ComboBox));
         combo.SetValue(ItemsControl.ItemsSourceProperty, Row.Choices);
@@ -132,10 +138,18 @@ internal sealed class ControlWindow : Window
         foreach (var e in _policy.Snapshot())
         {
             if (!_known.Add(TextKey.Of(e.Text))) continue;
-            var r = new Row { Text = e.Text, Alias = e.Alias, Decision = e.Decision };
+            var r = new Row { Text = e.Text, Picture = Thumb(TextKey.Of(e.Text)), Alias = e.Alias, Decision = e.Decision };
             r.Changed += x => { _policy.Set(x.Text, x.Decision, x.Alias); _pipe.Invalidate(); };
             _rows.Insert(0, r);
         }
+    }
+
+    private System.Windows.Media.Imaging.BitmapSource? Thumb(string key)
+    {
+        if (!_pipe.Pictures.TryGetValue(key, out var f)) return null;
+        var b = System.Windows.Media.Imaging.BitmapSource.Create(f.W, f.H, 96, 96, PixelFormats.Bgr32, null, f.Px, f.W * 4);
+        b.Freeze();
+        return b;
     }
 
     private void Start()

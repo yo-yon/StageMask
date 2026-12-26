@@ -27,7 +27,7 @@ internal static class SelfTest
         var ocr = new OcrReader();
         log.WriteLine($"OCR: {ocr.Language}  CPU: {Environment.ProcessorCount}");
         if (!ocr.Available) return 2;
-        int blindLeaks = 0, leaks = 0, secrets = 0, pub = 0, pubShown = 0, unread = 0;
+        int renumbered = 0, blindLeaks = 0, leaks = 0, secrets = 0, pub = 0, pubShown = 0, unread = 0;
         foreach (var dir in Directory.GetDirectories(input).OrderBy(x => x))
         {
             var files = Directory.GetFiles(dir, "*.png").OrderBy(x => x).ToList();
@@ -40,9 +40,11 @@ internal static class SelfTest
             {
                 var fr = Load(f); var items = Items(f);
                 await reh.ProcessAsync(fr);
-                foreach (var s in reh.Segments)
+                foreach (var s in reh.Segments.Where(s => !s.Unread))
                     if (!items.Any(i => i.Secret && ToBox(i).Intersects(s.Box)) && items.Any(i => !i.Secret && ToBox(i).Intersects(s.Box))) policy.Set(s.Text, Decision.Show);
             }
+            policy.ResetNumbers();
+            var names = new Dictionary<string, HashSet<string>>();
             var live = new Pipeline(ocr.ReadAsync, policy, icons, lines);
             // OCR が何も読めなかった場合。それでも隠すべき文字が残らないこと
             var blind = new Pipeline((_, _) => Task.FromResult(new List<IReadOnlyList<Word>>()), policy, icons, lines);
@@ -62,17 +64,24 @@ internal static class SelfTest
                     if (i.Secret)
                     {
                         secrets++;
+                        var hit = live.Segments.FirstOrDefault(s => !s.Unread && s.Line.Intersects(b));
+                        if (hit is not null && policy.Substitute(hit) is { } nm && nm.StartsWith("項目")) { if (!names.TryGetValue(i.Text, out var set)) names[i.Text] = set = new(); set.Add(nm); }
                         if (q is not null && KeptInk(fr, q.Frame, b) > 0.005) { blindLeaks++; log.WriteLine($"  OCR 全滅時の漏れ: {i.Text}"); }
-                        if (!live.Segments.Any(s => s.Box.Intersects(b))) { unread++; log.WriteLine($"  未読(消えていれば正常): {i.Text}"); }
+                        if (!live.Segments.Any(s => !s.Unread && s.Box.Intersects(b))) { unread++; log.WriteLine($"  未読(消えていれば正常): {i.Text}"); }
                         if (kept > 0.005) { leaks++; log.WriteLine($"  漏れ {kept:P1}: {i.Text}"); }
                     }
                     else { pub++; if (kept > 0.9) pubShown++; else log.WriteLine($"  見せてよいが出ていない {kept:P0}: {i.Text}"); }
                 }
                 log.WriteLine($"{name} {fr.W}x{fr.H}: OCR {live.LastOcrMs:0}ms 合成 {live.LastComposeMs:0}ms 見せた {p.Shown} 置き換え {p.Replaced}");
-                foreach (var s in live.Segments) log.WriteLine($"    [{(policy.IsShown(s) ? "見" : "隠")}] {s.Text}{(policy.IsShown(s) ? "" : "  → " + (policy.Substitute(s) ?? "帯"))}");
+                foreach (var s in live.Segments.Where(s => !s.Unread)) log.WriteLine($"    [{(policy.IsShown(s) ? "見" : "隠")}] {s.Text}{(policy.IsShown(s) ? "" : "  → " + (policy.Substitute(s) ?? "帯"))}");
             }
+            var moved = names.Where(n => n.Value.Count > 1).ToList();
+            renumbered += moved.Count;
+            foreach (var n in moved) log.WriteLine($"  番号が変わった: {n.Key} {string.Join(" / ", n.Value)}");
+            log.WriteLine($"{Path.GetFileName(dir)}: 最初の番号 {(names.Count > 0 ? names.Values.SelectMany(v => v).Min(v => int.Parse(v[3..])) : 0)}");
         }
         log.WriteLine($"合計: 隠すべき文字 {secrets} 件中 漏れ {leaks} 件(うち OCR が読めなかったもの {unread} 件) / 見せてよい文字 {pub} 件中 {pubShown} 件を表示");
+        log.WriteLine($"番号が変わった行: {renumbered} 件");
         log.WriteLine($"OCR が1文字も読めなかった場合の漏れ: {blindLeaks} 件");
         return leaks == 0 && blindLeaks == 0 && secrets > 0 ? 0 : 1;
     }

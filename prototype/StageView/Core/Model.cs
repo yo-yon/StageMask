@@ -27,10 +27,18 @@ public sealed record Segment(string Text, Box Box, IReadOnlyList<Word> Words)
     public string Key { get; } = TextKey.Of(Text);
     /// <summary>読めなかった部分も含む、目に見える行の範囲。</summary>
     public Box Line { get; init; } = Box;
+    public ulong Hash { get; init; }
+    /// <summary>絵が、前にきちんと読めた行と画素まで同じ。</summary>
+    public bool Known { get; init; }
+    public bool Unread => Key.Length == 0;
 }
 
 public static class TextKey
 {
+    /// <summary>何度読んでも読めなかった行の名前。一覧では絵を見て選んでもらう。</summary>
+    public static string Picture(ulong hash) => $"(読めない文字 {hash & 0xFFFFFF:X6})";
+    public static bool IsPicture(string s) => s.StartsWith("(読めない文字 ", StringComparison.Ordinal);
+
     /// <summary>照合用の形。全角・半角と空白の違いだけをそろえる。読み違いの補正はしない(似た別の文字を通さないため)。</summary>
     public static string Of(string s)
     {
@@ -89,8 +97,10 @@ public sealed class Policy
     public static bool LooksSensitive(string text)
     {
         var k = TextKey.Of(text);
-        return k.Contains('@') || Site.IsMatch(k) || LongToken.IsMatch(k);
+        return IsPictureKey(k) || k.Contains('@') || Site.IsMatch(k) || LongToken.IsMatch(k);
     }
+
+    private static bool IsPictureKey(string k) => k.StartsWith("(読めない文字", StringComparison.Ordinal);
 
     public void Set(string text, Decision d, string alias = "")
     {
@@ -109,6 +119,9 @@ public sealed class Policy
 
     /// <summary>文字だけで見せてよいと言えるか。1文字だけの読み取りは、別の文字列の切れ端かもしれないので認めない(絵の照合に任せる)。</summary>
     public bool IsShown(Segment s) => s.Key.Length > 1 && DecisionOf(s.Key) == Decision.Show;
+
+    /// <summary>番号を振り直す。リハーサル中に付いた番号を、本番へ持ち込まないため。</summary>
+    public void ResetNumbers() { lock (_gate) { _itemNo.Clear(); _siteNo.Clear(); } }
 
     /// <summary>一覧の隠す行に番号を付ける。番号は文字ごとに覚えるので、スクロールしても、選んだ後の欄に出ても、同じ番号になる。</summary>
     public void NumberItem(Segment s) { lock (_gate) if (!_itemNo.ContainsKey(s.Key)) _itemNo[s.Key] = _itemNo.Count + 1; }

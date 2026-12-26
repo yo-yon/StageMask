@@ -5,55 +5,123 @@ using System.Linq;
 namespace StageView.Core;
 
 /// <summary>
-/// OCR の結果を、目に見える「ひと続きの行」にまとめ直す。OCR は1つの項目を1文字ずつに割ることがあり、
-/// そのまま使うと「の」だけが許可され、別の文字列の一部として見えてしまうため、判断は必ず行の単位で行う。
+/// 画面の「行」を、OCR に頼らず線そのものの並びから決める。OCR は1つの項目を1文字ずつに割ったり、丸ごと読み落としたりするが、
+/// 行の範囲は画素だけで決まるので、同じ画面なら必ず同じ行になる。見せる・隠すはすべてこの行の単位で決める。
 /// </summary>
 public static class Lines
 {
-    public static List<Segment> Merge(IReadOnlyList<Segment> segs, bool[] safe, int w, int h)
+    private const int Cw = 4, Ch = 2, MaxH = 110;
+
+    public static List<Box> Find(bool[] safe, int w, int h)
     {
-        var line = segs.Select(s => Grow(s.Box, safe, w, h)).ToArray();
-        var parent = Enumerable.Range(0, segs.Count).ToArray();
-        int Root(int i) { while (parent[i] != i) i = parent[i] = parent[parent[i]]; return i; }
-        for (int i = 0; i < segs.Count; i++)
-            for (int j = i + 1; j < segs.Count; j++)
-            {
-                Box a = segs[i].Box, b = segs[j].Box;
-                int ov = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Y, b.Y);
-                if (ov * 2 < Math.Min(a.H, b.H)) continue;
-                if (line[i].Intersects(b) || line[j].Intersects(a)) parent[Root(j)] = Root(i);
-            }
-        var res = new List<Segment>();
-        foreach (var g in Enumerable.Range(0, segs.Count).GroupBy(Root))
+        int cw = (w + Cw - 1) / Cw, ch = (h + Ch - 1) / Ch;
+        var on = new bool[cw * ch];
+        // 縦に長く細い線(入力欄や枠の縦線)は文字ではないので、行のまとまりには入れない
+        System.Threading.Tasks.Parallel.For(0, cw, cx =>
         {
-            var ws = g.SelectMany(i => segs[i].Words).OrderBy(x => x.Box.X).ToArray();
-            var box = g.Select(i => segs[i].Box).Aggregate((p, q) => p.Union(q));
-            var ln = g.Select(i => line[i]).Aggregate((p, q) => p.Union(q));
-            res.Add(new Segment(string.Join(" ", ws.Select(x => x.Text)), box, ws) { Line = ln });
+            for (int x = cx * Cw; x < Math.Min(w, (cx + 1) * Cw); x++)
+                for (int y = 0; y < h;)
+                {
+                    if (safe[y * w + x]) { y++; continue; }
+                    int e = y;
+                    while (e < h && !safe[e * w + x]) e++;
+                    bool rule = e - y >= 26;
+                    for (int q = y; rule && q < e; q += 3)
+                    {
+                        int t = 1;
+                        for (int k = x - 1; k >= 0 && t < 4 && !safe[q * w + k]; k--) t++;
+                        for (int k = x + 1; k < w && t < 4 && !safe[q * w + k]; k++) t++;
+                        if (t >= 4) rule = false;
+                    }
+                    if (!rule) for (int q = y / Ch; q <= (e - 1) / Ch; q++) on[q * cw + cx] = true;
+                    y = e;
+                }
+        });
+        var parts = new List<Box>();
+        var stack = new Stack<int>();
+        for (int i = 0; i < on.Length; i++)
+        {
+            if (!on[i]) continue;
+            int x0 = int.MaxValue, y0 = int.MaxValue, x1 = 0, y1 = 0;
+            on[i] = false; stack.Push(i);
+            while (stack.Count > 0)
+            {
+                int c = stack.Pop(), cx = c % cw, cy = c / cw;
+                x0 = Math.Min(x0, cx); x1 = Math.Max(x1, cx); y0 = Math.Min(y0, cy); y1 = Math.Max(y1, cy);
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -2; dx <= 2; dx++)
+                    {
+                        int nx = cx + dx, ny = cy + dy;
+                        if (nx < 0 || ny < 0 || nx >= cw || ny >= ch || !on[ny * cw + nx]) continue;
+                        on[ny * cw + nx] = false; stack.Push(ny * cw + nx);
+                    }
+            }
+            var b = new Box(x0 * Cw, y0 * Ch, (x1 - x0 + 1) * Cw, (y1 - y0 + 1) * Ch);
+            if (b.H <= MaxH) parts.Add(b); // 写真や影などの大きなかたまりは文字の行ではない
         }
-        return res;
+        // 横に並んだかたまりを、文字の高さ程度のすき間までつなぐ。変わらなくなるまで繰り返す
+        for (bool again = true; again;)
+        {
+            again = false;
+            parts.Sort((a, b) => a.X != b.X ? a.X.CompareTo(b.X) : a.Y.CompareTo(b.Y));
+            var res = new List<Box>();
+            foreach (var p in parts)
+            {
+                int hit = -1;
+                for (int i = res.Count - 1; i >= 0; i--)
+                {
+                    var r = res[i];
+                    int ov = Math.Min(r.Bottom, p.Bottom) - Math.Max(r.Y, p.Y), mn = Math.Min(r.H, p.H), mx = Math.Max(r.H, p.H);
+                    if (p.X - r.Right > Math.Max(8, mx * 9 / 10) || ov * 2 < mn) continue;
+                    if (r.Union(p).H > Math.Max(mx * 3 / 2, 12)) continue;
+                    hit = i; break;
+                }
+                if (hit < 0) res.Add(p); else { res[hit] = res[hit].Union(p); again = true; }
+            }
+            parts = res;
+        }
+        return parts.Where(b => b.W >= 6 && b.H >= 6).Select(b => b.Clip(w, h)).ToList();
     }
 
-    /// <summary>文字の場所から、文字の高さ程度のすき間までを「続いている」とみなして左右へ広げ、線のある所ぴったりにそろえる。</summary>
-    private static Box Grow(Box s, bool[] safe, int w, int h)
+    /// <summary>OCR の単語を行に割り当てる。単語が1つもない行も、読めていない行として残す。</summary>
+    public static List<Segment> Assign(IReadOnlyList<Segment> read, IReadOnlyList<Box> lines, Frame f)
     {
-        int y0 = Math.Max(0, s.Y - s.H / 4), y1 = Math.Min(h, s.Bottom + s.H / 4), gap = Math.Max(8, s.H * 9 / 10);
-        bool Ink(int x) { for (int y = y0; y < y1; y++) if (!safe[y * w + x]) return true; return false; }
-        int l = Math.Clamp(s.X, 0, w - 1), r = Math.Clamp(s.Right - 1, 0, w - 1);
-        for (int x = l - 1, last = l; x >= 0 && last - x <= gap; x--) if (Ink(x)) last = l = x;
-        for (int x = r + 1, last = r; x < w && x - last <= gap; x++) if (Ink(x)) last = r = x;
-        while (l < r && !Ink(l)) l++;
-        while (r > l && !Ink(r)) r--;
-        bool Row(int y) { for (int x = l; x <= r; x++) if (!safe[y * w + x]) return true; return false; }
-        while (y0 < y1 - 1 && !Row(y0)) y0++;
-        while (y1 > y0 + 1 && !Row(y1 - 1)) y1--;
-        return new Box(l, y0, r - l + 1, y1 - y0);
+        var words = new List<Word>[lines.Count];
+        var orphan = new List<Segment>();
+        foreach (var s in read)
+        {
+            var left = new List<Word>();
+            foreach (var q in s.Words)
+            {
+                int best = -1; long area = 0;
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    var b = lines[i];
+                    long a = (long)Math.Max(0, Math.Min(b.Right, q.Box.Right) - Math.Max(b.X, q.Box.X)) * Math.Max(0, Math.Min(b.Bottom, q.Box.Bottom) - Math.Max(b.Y, q.Box.Y));
+                    if (a > area) { area = a; best = i; }
+                }
+                if (best < 0) left.Add(q); else (words[best] ??= new()).Add(q);
+            }
+            if (left.Count > 0) orphan.Add(Make(left, null));
+        }
+        var res = new List<Segment>();
+        for (int i = 0; i < lines.Count; i++) res.Add(Make(words[i] ?? new(), lines[i]));
+        res.AddRange(orphan);
+        return res.Select(s => s with { Hash = IconMemory.Hash(f, s.Line) }).ToList();
+    }
+
+    public static Segment Make(List<Word> ws, Box? line)
+    {
+        ws.Sort((a, b) => a.Box.X.CompareTo(b.Box.X));
+        var box = ws.Count == 0 ? line!.Value : ws.Select(q => q.Box).Aggregate((p, q) => p.Union(q));
+        return new Segment(string.Join(" ", ws.Select(q => q.Text)), box, ws) { Line = line ?? box };
     }
 
     /// <summary>行の中に、OCR が読んでいない「文字列らしい長さ」の線があるか。アイコン1つ分までは許す。</summary>
     public static bool HasUnreadText(Segment s, bool[] safe, int w)
     {
-        int from = -1, last = -1, limit = Math.Max(12, s.Box.H * 3 / 2);
+        if (s.Words.Count == 0) return true;
+        int from = -1, last = -1, limit = Math.Max(12, s.Line.H * 3 / 2);
         for (int x = s.Line.X; x < s.Line.Right; x++)
         {
             bool read = false;
@@ -68,29 +136,47 @@ public static class Lines
         }
         return false;
     }
+
+    /// <summary>1行だけを余白つきで拡大した画像。画面全体では読み落とした行も、これなら読めることが多い。</summary>
+    public static (Frame Image, int Scale, int Pad) Enlarge(Frame f, Box b)
+    {
+        int k = Math.Clamp(56 / Math.Max(1, b.H), 1, 4), pad = 40, w = b.W * k + pad * 2, h = b.H * k + pad * 2;
+        var (bg, _) = Composer.Colors(f, b);
+        var px = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                double sx = Math.Clamp((x - pad + 0.5) / k - 0.5, -1, b.W), sy = Math.Clamp((y - pad + 0.5) / k - 0.5, -1, b.H);
+                int ix = (int)Math.Floor(sx), iy = (int)Math.Floor(sy); double fx = sx - ix, fy = sy - iy;
+                for (int c = 0; c < 3; c++)
+                {
+                    double P(int xx, int yy) => xx < 0 || yy < 0 || xx >= b.W || yy >= b.H ? (bg >> (c * 8)) & 255 : f.Px[((b.Y + yy) * f.W + b.X + xx) * 4 + c];
+                    px[(y * w + x) * 4 + c] = (byte)(P(ix, iy) * (1 - fx) * (1 - fy) + P(ix + 1, iy) * fx * (1 - fy) + P(ix, iy + 1) * (1 - fx) * fy + P(ix + 1, iy + 1) * fx * fy);
+                }
+                px[(y * w + x) * 4 + 3] = 255;
+            }
+        return (new Frame(px, w, h), k, pad);
+    }
+
+    public static Frame Crop(Frame f, Box b)
+    {
+        var px = new byte[b.W * b.H * 4];
+        for (int y = 0; y < b.H; y++) Buffer.BlockCopy(f.Px, ((b.Y + y) * f.W + b.X) * 4, px, y * b.W * 4, b.W * 4);
+        return new Frame(px, b.W, b.H);
+    }
 }
 
 /// <summary>
-/// リハーサルで見た行の「絵」と、その時に読めた文字の組。本番で OCR の読み方が揺れても、
-/// 画素がまったく同じなら同じ行だと分かる。見せてよいかは、組になった文字の扱いで決まる(後から隠すに変えれば、絵も隠れる)。
+/// 行の「絵」と、最初にきちんと読めたときの文字の組。画素がまったく同じ行は、後で OCR の読み方が揺れても、
+/// 読み落とされても、最初に読めた文字として扱う。見せてよいかはその文字の扱いで決まる(後から隠すに変えれば隠れる)。
 /// </summary>
 public sealed class LineMemory
 {
+    private const int Max = 50_000;
     private readonly object _gate = new();
-    private readonly Dictionary<ulong, HashSet<string>> _keys = new();
+    private readonly Dictionary<ulong, string> _text = new();
 
-    public void Add(ulong hash, string key)
-    {
-        lock (_gate) { if (!_keys.TryGetValue(hash, out var s)) _keys[hash] = s = new(StringComparer.Ordinal); s.Add(key); }
-    }
-
-    public bool IsShown(ulong hash, Policy p)
-    {
-        string[] ks;
-        lock (_gate) { if (!_keys.TryGetValue(hash, out var s)) return false; ks = s.ToArray(); }
-        var ds = ks.Select(p.DecisionOf).ToArray();
-        return ds.Contains(Decision.Show) && !ds.Contains(Decision.Hide) && !ds.Contains(Decision.Alias);
-    }
-
-    public Dictionary<ulong, string[]> Snapshot() { lock (_gate) return _keys.ToDictionary(k => k.Key, k => k.Value.ToArray()); }
+    public string? Find(ulong hash) { lock (_gate) return _text.GetValueOrDefault(hash); }
+    public void Add(ulong hash, string text) { lock (_gate) if (_text.Count < Max) _text.TryAdd(hash, text); }
+    public Dictionary<ulong, string> Snapshot() { lock (_gate) return new(_text); }
 }

@@ -27,7 +27,7 @@ public static class Composer
     public const int MinRun = 72;
     private const int Block = 64;
 
-    public static Published Compose(Frame src, bool[] safe, IReadOnlyList<Segment> segs, Policy policy, IconMemory icons, LineMemory lines, bool learn)
+    public static Published Compose(Frame src, bool[] safe, IReadOnlyList<Segment> segs, Policy policy, IconMemory icons, bool learn)
     {
         int w = src.W, h = src.H;
         var baseImg = Underlay(src, safe);
@@ -36,27 +36,25 @@ public static class Composer
         var hidden = new List<Segment>();
         foreach (var s in segs)
         {
-            var hash = IconMemory.Hash(src, s.Line);
-            if (learn && !Lines.HasUnreadText(s, safe, w)) lines.Add(hash, s.Key);
-            var d = policy.DecisionOf(s.Key);
-            if (d is not (Decision.Hide or Decision.Alias) && lines.IsShown(hash, policy)) { shown.Add(s); Copy(src, baseImg, s.Line); }
-            else (policy.IsShown(s) && !HasUnreadGap(s, safe, w, h) ? shown : hidden).Add(s);
+            if (s.Unread) continue; // 下絵の段階で消えている
+            if (s.Known && policy.DecisionOf(s.Key) == Decision.Show) { shown.Add(s); Copy(src, baseImg, s.Line); }
+            else if (policy.IsShown(s) && !HasUnreadGap(s, safe, w, h)) { shown.Add(s); Copy(src, baseImg, s.Box.Inflate(2, 2).Clip(w, h)); }
+            else hidden.Add(s);
         }
 
         foreach (var c in IconMemory.Find(safe, w, h))
         {
-            if (segs.Any(s => s.Box.Intersects(c))) continue; // 文字として読めたものは絵として扱わない
+            if (segs.Any(s => !s.Unread && s.Line.Intersects(c))) continue; // 文字として読めたものは絵として扱わない
             var hash = IconMemory.Hash(src, c);
             if (learn) icons.Add(hash);
             if (icons.Contains(hash)) Copy(src, baseImg, c);
         }
 
-        foreach (var s in shown) Copy(src, baseImg, s.Box.Inflate(2, 2).Clip(w, h));
-
         var caps = new List<Caption>();
+        var rows = segs.Where(s => !s.Unread).ToList();
         // 一覧の中は、名前の種類(サイト・帯など)を混ぜず「項目 N」にそろえる
-        var label = Lists.Find(segs).ToDictionary(r => r.Row, r => r.Label, ReferenceEqualityComparer.Instance);
-        foreach (var (row, _) in Lists.Find(segs)) if (hidden.Contains(row)) policy.NumberItem(row);
+        var label = Lists.Find(rows).ToDictionary(r => r.Row, r => r.Label, ReferenceEqualityComparer.Instance);
+        foreach (var (row, _) in Lists.Find(rows)) if (hidden.Contains(row)) policy.NumberItem(row);
         foreach (var s in hidden)
         {
             var b = s.Box.Inflate(3, 3).Clip(w, h);
