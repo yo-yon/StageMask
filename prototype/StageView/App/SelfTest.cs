@@ -1,0 +1,119 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using StageView.Core;
+
+namespace StageView.App;
+
+/// <summary>
+/// 画面を使わない試験。ブラウザーで撮った画像を順に流し、「見せない」と決めた文字の線が1画素でも残っていないかを調べる。
+/// 使い方: StageView.exe --selftest 画像のフォルダー 出力のフォルダー
+/// </summary>
+internal static class SelfTest
+{
+    private sealed record Item(string Text, double X, double Y, double W, double H, bool Secret);
+    private static readonly JsonSerializerOptions J = new() { PropertyNameCaseInsensitive = true };
+
+    public static async Task<int> RunAsync(string input, string output)
+    {
+        Directory.CreateDirectory(output);
+        using var log = new StreamWriter(Path.Combine(output, "result.txt")) { AutoFlush = true };
+        var ocr = new OcrReader();
+        log.WriteLine($"OCR: {ocr.Language}  CPU: {Environment.ProcessorCount}");
+        if (!ocr.Available) return 2;
+        int leaks = 0, secrets = 0, pub = 0, pubShown = 0, unread = 0;
+        foreach (var dir in Directory.GetDirectories(input).OrderBy(x => x))
+        {
+            var files = Directory.GetFiles(dir, "*.png").OrderBy(x => x).ToList();
+            var policy = new Policy();
+            var icons = new IconMemory();
+            // リハーサル: 1枚ずつ読み、見せてよい項目(試験用の正解)に重なる文字だけを「見せる」にする
+            var reh = new Pipeline(ocr.ReadAsync, policy, icons) { Rehearsal = true };
+            foreach (var f in files.Where(f => Path.GetFileName(f).StartsWith("r")))
+            {
+                var fr = Load(f); var items = Items(f);
+                await reh.ProcessAsync(fr);
+                foreach (var s in reh.Segments)
+                    if (!items.Any(i => i.Secret && ToBox(i).Intersects(s.Box)) && items.Any(i => !i.Secret && ToBox(i).Intersects(s.Box))) policy.Set(s.Text, Decision.Show);
+            }
+            var live = new Pipeline(ocr.ReadAsync, policy, icons);
+            foreach (var f in files.Where(f => Path.GetFileName(f).StartsWith("p")))
+            {
+                var fr = Load(f); var items = Items(f);
+                var p = await live.ProcessAsync(fr);
+                var name = Path.GetFileName(dir) + "/" + Path.GetFileNameWithoutExtension(f);
+                if (p is null) { log.WriteLine($"{name}: 変化なし"); continue; }
+                Save(p, Path.Combine(output, Path.GetFileName(dir) + "_" + Path.GetFileName(f)));
+                foreach (var i in items)
+                {
+                    var b = ToBox(i).Clip(fr.W, fr.H);
+                    if (b.W < 4 || b.H < 4) continue;
+                    double kept = KeptInk(fr, p.Frame, b);
+                    if (i.Secret)
+                    {
+                        secrets++;
+                        if (!live.Segments.Any(s => s.Box.Intersects(b))) { unread++; log.WriteLine($"  未読(消えていれば正常): {i.Text}"); }
+                        if (kept > 0.005) { leaks++; log.WriteLine($"  漏れ {kept:P1}: {i.Text}"); }
+                    }
+                    else { pub++; if (kept > 0.9) pubShown++; else log.WriteLine($"  見せてよいが出ていない {kept:P0}: {i.Text}"); }
+                }
+                log.WriteLine($"{name} {fr.W}x{fr.H}: OCR {live.LastOcrMs:0}ms 合成 {live.LastComposeMs:0}ms 見せた {p.Shown} 置き換え {p.Replaced}");
+                foreach (var s in live.Segments) log.WriteLine($"    [{(policy.IsShown(s) ? "見" : "隠")}] {s.Text}");
+            }
+        }
+        log.WriteLine($"合計: 隠すべき文字 {secrets} 件中 漏れ {leaks} 件(うち OCR が読めなかったもの {unread} 件) / 見せてよい文字 {pub} 件中 {pubShown} 件を表示");
+        return leaks == 0 && secrets > 0 ? 0 : 1;
+    }
+
+    /// <summary>元の画像の文字の線(背景と明るさが大きく違う画素)のうち、出力にもそのまま残っている割合。</summary>
+    private static double KeptInk(Frame a, Frame o, Box b)
+    {
+        var (bg, _) = Composer.Colors(a, b);
+        int ink = 0, kept = 0;
+        for (int y = b.Y; y < b.Bottom; y++)
+            for (int x = b.X; x < b.Right; x++)
+            {
+                int i = (y * a.W + x) * 4;
+                int d = Math.Abs(a.Px[i] - (int)(bg & 255)) + Math.Abs(a.Px[i + 1] - (int)((bg >> 8) & 255)) + Math.Abs(a.Px[i + 2] - (int)((bg >> 16) & 255));
+                if (d < 150) continue;
+                ink++;
+                if (Math.Abs(a.Px[i] - o.Px[i]) + Math.Abs(a.Px[i + 1] - o.Px[i + 1]) + Math.Abs(a.Px[i + 2] - o.Px[i + 2]) < 24) kept++;
+            }
+        return ink == 0 ? 0 : (double)kept / ink;
+    }
+
+    private static Box ToBox(Item i) => new((int)i.X, (int)i.Y, (int)Math.Ceiling(i.W), (int)Math.Ceiling(i.H));
+    private static List<Item> Items(string png) => JsonSerializer.Deserialize<List<Item>>(File.ReadAllText(Path.ChangeExtension(png, ".json")), J)!;
+
+    private static Frame Load(string path)
+    {
+        var d = BitmapDecoder.Create(new Uri(Path.GetFullPath(path)), BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        var c = new FormatConvertedBitmap(d.Frames[0], PixelFormats.Bgra32, null, 0);
+        var px = new byte[c.PixelWidth * c.PixelHeight * 4];
+        c.CopyPixels(px, c.PixelWidth * 4, 0);
+        return new Frame(px, c.PixelWidth, c.PixelHeight);
+    }
+
+    private static void Save(Published p, string path)
+    {
+        var f = p.Frame;
+        var v = new DrawingVisual();
+        using (var dc = v.RenderOpen())
+        {
+            dc.DrawImage(BitmapSource.Create(f.W, f.H, 96, 96, PixelFormats.Bgra32, null, f.Px, f.W * 4), new Rect(0, 0, f.W, f.H));
+            CaptionPainter.Draw(dc, p.Captions);
+        }
+        var rt = new RenderTargetBitmap(f.W, f.H, 96, 96, PixelFormats.Pbgra32);
+        rt.Render(v);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(rt));
+        using var s = File.Create(path);
+        enc.Save(s);
+    }
+}
