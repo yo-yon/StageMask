@@ -56,6 +56,7 @@ internal static class SelfTest
                 }
             }
             policy.ResetNumbers();
+            if (policy.Memo.Terms.Count > 0) log.WriteLine($"  食い違った読み方: {string.Join(" / ", policy.Snapshot().SelectMany(e => e.Readings.Where(t => Memo.Fold(t) != Memo.Fold(e.Text)).Select(t => TextKey.Of(e.Text) + " ⇔ " + t)))}");
             int l0 = leaks, s0 = secrets, v0 = pubShown, p0 = pub;
             var names = new Dictionary<string, HashSet<string>>();
             var live = new Pipeline(ocr.ReadAsync, policy, icons, lines);
@@ -81,7 +82,7 @@ internal static class SelfTest
                         if (hit is not null && policy.Substitute(hit) is { } nm && nm.StartsWith("項目")) { if (!names.TryGetValue(i.Text, out var set)) names[i.Text] = set = new(); set.Add(nm); }
                         if (q is not null && KeptInk(fr, q.Frame, b) > 0.005) { blindLeaks++; log.WriteLine($"  OCR 全滅時の漏れ: {i.Text}"); }
                         if (!live.Segments.Any(s => !s.Unread && s.Box.Intersects(b))) { unread++; log.WriteLine($"  未読(消えていれば正常): {i.Text}"); }
-                        if (kept > 0.005) { leaks++; log.WriteLine($"  漏れ {kept:P1}: {i.Text}"); }
+                        if (kept > 0.005) { leaks++; log.WriteLine($"  漏れ {kept:P1}: {i.Text} (読み取り: {hit?.Text})"); }
                     }
                     else { pub++; if (kept > 0.9) pubShown++; else log.WriteLine($"  見せてよいが出ていない {kept:P0}: {i.Text}"); }
                 }

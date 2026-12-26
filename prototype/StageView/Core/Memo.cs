@@ -53,7 +53,9 @@ public sealed class Memo
         foreach (var t in Terms)
         {
             if (extra > 0 && t.Folded.Length < 3) continue;
-            if (Contains(f, t.Folded, Allowed(t.Folded) + extra)) return t;
+            int k = Allowed(t.Folded) + extra;
+            if (extra > 0 && k * 2 > t.Folded.Length) continue; // 半分以上違うものまで知らせると、かえって見落とす
+            if (Contains(f, t.Folded, k)) return t;
             if (extra == 0 && Truncated(text, t.Folded)) return t;
         }
         return null;
@@ -64,7 +66,7 @@ public sealed class Memo
         bool ascii = t.All(c => c < 128);
         int n = t.Length;
         if (ascii) return n <= 5 ? 0 : n <= 9 ? 1 : Math.Max(2, n / 6);
-        return n <= 3 ? 0 : n <= 7 ? 1 : Math.Max(2, n / 6);
+        return n <= 3 ? 0 : n <= 5 ? 1 : Math.Max(2, n / 5);
     }
 
     /// <summary>「サンプル商…」のように、欄に入りきらず途中で切れているもの。</summary>

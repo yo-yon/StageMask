@@ -35,13 +35,13 @@ internal sealed class ConfirmWindow : Window
         foot.Children.Add(new Button { Content = "戻る", IsCancel = true, Padding = new Thickness(16, 6, 16, 6), Margin = new Thickness(8, 0, 0, 0) });
         DockPanel.SetDock(foot, Dock.Bottom); dock.Children.Add(foot);
         var list = new StackPanel();
-        // メモの言葉に似たものを先頭に出し、見落としにくくする
+        // メモの言葉に似たものと、2回の読み取りが食い違ったものを先頭に出し、見落としにくくする
         foreach (var (text, near, pic) in shown.OrderBy(s => s.Near is null))
         {
             var line = new StackPanel { Orientation = Orientation.Horizontal };
             if (pic is not null) line.Children.Add(new Image { Source = pic, MaxHeight = 24, MaxWidth = 220, Margin = new Thickness(0, 0, 10, 0) });
             line.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
-            if (near is not null) line.Children.Add(new TextBlock { Text = $"  ← メモの「{near}」に似ています", Foreground = Brushes.Firebrick, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+            if (near is not null) line.Children.Add(new TextBlock { Text = "  ← " + near, Foreground = Brushes.Firebrick, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
             var c = new CheckBox { Content = line, IsChecked = true, Margin = new Thickness(0, 3, 0, 3) };
             _items.Add((text, c)); list.Children.Add(c);
         }

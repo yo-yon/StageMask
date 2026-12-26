@@ -33,7 +33,6 @@ public sealed class Pipeline
     public event Action? NewText;
     /// <summary>リハーサルで見つけた行の絵(一覧で確かめるため)。保存はしない。</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<string, Frame> Pictures { get; } = new();
-    private readonly HashSet<ulong> _tried = new();
 
     public Pipeline(OcrFunc ocr, Policy policy, IconMemory icons, LineMemory lines) { _ocr = ocr; Policy = policy; Icons = icons; Lines = lines; }
 
@@ -111,22 +110,28 @@ public sealed class Pipeline
         foreach (var s0 in Core.Lines.Assign(read, Core.Lines.Find(flat, f.W, f.H), f))
         {
             var s = s0;
-            var text = Lines.Find(s.Hash);
-            if (text is null)
+            var (text, done) = Lines.Find(s.Hash);
+            if (text is null || (Rehearsal && !done))
             {
                 bool wide = !IconMemory.IconShaped(flat, f.W, s.Line); // 正方形に近いものはアイコンとして扱う
-                bool bad = Core.Lines.HasUnreadText(s, flat, f.W);
-                if (bad && wide && Rehearsal && s.Line.H >= 8 && _tried.Add(s.Hash))
+                var good = Core.Lines.HasUnreadText(s, flat, f.W) ? null : s;
+                if (Rehearsal && s.Line.H >= 8 && s.Line.H <= 120 && (wide || good is not null))
                 {
-                    var (img, k, pad) = Core.Lines.Enlarge(f, s.Line);
-                    var ws = (await _ocr(img, new Box(0, 0, img.W, img.H))).SelectMany(l => l)
-                        .Select(q => new Word(q.Text, new Box(s.Line.X + (q.Box.X - pad) / k, s.Line.Y + (q.Box.Y - pad) / k, Math.Max(1, q.Box.W / k), Math.Max(1, q.Box.H / k)))).ToList();
-                    var again = Core.Lines.Make(ws, s.Line) with { Hash = s.Hash };
-                    if (!again.Unread && !Core.Lines.HasUnreadText(again, flat, f.W)) { s = again; bad = false; }
-                    else text = TextKey.Picture(s.Hash);
+                    // 同じ行を大きさを変えて読み直す。読み違いでメモをすり抜けるのを防ぐため、2通りの読み方をそろえて照合する
+                    var readings = new List<Segment>();
+                    if (good is not null) readings.Add(good);
+                    foreach (int target in new[] { 56, 40, 84 })
+                    {
+                        if (readings.Count >= 2) break;
+                        if (await ReadLine(f, s, target) is { } a && !Core.Lines.HasUnreadText(a, flat, f.W)) readings.Add(a);
+                    }
+                    good = readings.FirstOrDefault();
+                    text = good?.Text ?? (wide ? TextKey.Picture(s.Hash) : null);
+                    if (text is not null) foreach (var a in readings.Skip(1)) Policy.AddReading(text, a.Text);
+                    if (good is not null) s = good;
                 }
-                if (!bad) text = s.Text;
-                if (text is not null) Lines.Add(s.Hash, text);
+                else if (text is null) text = good?.Text;
+                if (text is not null) Lines.Add(s.Hash, text, Rehearsal);
             }
             if (text is not null)
             {
@@ -136,6 +141,14 @@ public sealed class Pipeline
             res.Add(s);
         }
         return res;
+    }
+
+    private async Task<Segment?> ReadLine(Frame f, Segment s, int target)
+    {
+        var (img, k, pad) = Core.Lines.Enlarge(f, s.Line, target);
+        var ws = (await _ocr(img, new Box(0, 0, img.W, img.H))).SelectMany(l => l)
+            .Select(q => new Word(q.Text, new Box(s.Line.X + (q.Box.X - pad) / k, s.Line.Y + (q.Box.Y - pad) / k, Math.Max(1, q.Box.W / k), Math.Max(1, q.Box.H / k)))).ToList();
+        return ws.Count == 0 ? null : Core.Lines.Make(ws, s.Line) with { Hash = s.Hash };
     }
 
     /// <summary>前の1枚から変わった行のまとまり。文字が帯の境目で切れないように、前にあった文字の高さまで広げる。</summary>

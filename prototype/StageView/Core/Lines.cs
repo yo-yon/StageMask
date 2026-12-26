@@ -165,9 +165,9 @@ public static class Lines
     }
 
     /// <summary>1行だけを余白つきで拡大した画像。画面全体では読み落とした行も、これなら読めることが多い。</summary>
-    public static (Frame Image, int Scale, int Pad) Enlarge(Frame f, Box b)
+    public static (Frame Image, int Scale, int Pad) Enlarge(Frame f, Box b, int target)
     {
-        int k = Math.Clamp(56 / Math.Max(1, b.H), 1, 4), pad = 40, w = b.W * k + pad * 2, h = b.H * k + pad * 2;
+        int k = Math.Clamp(target / Math.Max(1, b.H), 1, 5), pad = 40, w = b.W * k + pad * 2, h = b.H * k + pad * 2;
         var (bg, _) = Composer.Colors(f, b);
         var px = new byte[w * h * 4];
         for (int y = 0; y < h; y++)
@@ -201,9 +201,10 @@ public sealed class LineMemory
 {
     private const int Max = 50_000;
     private readonly object _gate = new();
-    private readonly Dictionary<ulong, string> _text = new();
+    private readonly Dictionary<ulong, (string Text, bool Checked)> _text = new();
 
-    public string? Find(ulong hash) { lock (_gate) return _text.GetValueOrDefault(hash); }
-    public void Add(ulong hash, string text) { lock (_gate) if (_text.Count < Max) _text.TryAdd(hash, text); }
-    public Dictionary<ulong, string> Snapshot() { lock (_gate) return new(_text); }
+    /// <summary>Checked は、リハーサルで2回読んで確かめた行。</summary>
+    public (string? Text, bool Checked) Find(ulong hash) { lock (_gate) return _text.TryGetValue(hash, out var v) ? v : (null, false); }
+    public void Add(ulong hash, string text, bool check) { lock (_gate) if (_text.Count < Max && (!_text.TryGetValue(hash, out var v) || (check && !v.Checked))) _text[hash] = (text, check); }
+    public Dictionary<ulong, string> Snapshot() { lock (_gate) return _text.Where(t => t.Value.Checked).ToDictionary(t => t.Key, t => t.Value.Text); }
 }

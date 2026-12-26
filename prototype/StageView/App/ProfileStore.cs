@@ -34,7 +34,7 @@ internal static class ProfileStore
                 var d = JsonSerializer.Deserialize<Data>(ProtectedData.Unprotect(File.ReadAllBytes(PathName), null, DataProtectionScope.CurrentUser))!;
                 foreach (var e in d.Entries) p.Restore(e);
                 foreach (var h in d.Icons) i.Add(h);
-                foreach (var (h, t) in d.Lines) l.Add(h, t);
+                foreach (var (h, t) in d.Lines) l.Add(h, t, true);
                 p.Memo = new Memo(d.Memo); p.Strict = d.Strict;
             }
             return (p, i, l, null);

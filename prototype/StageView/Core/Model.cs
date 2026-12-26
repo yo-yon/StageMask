@@ -91,6 +91,8 @@ public sealed class Entry
     public bool Seen { get; set; }
     /// <summary>同じ一覧に並んでいた文字の番号(0 は一覧ではない)。</summary>
     public int Group { get; set; }
+    /// <summary>読み直したときの、違う読み方。メモはこれらとも照合する。</summary>
+    public List<string> Readings { get; set; } = new();
 }
 
 /// <summary>
@@ -163,6 +165,19 @@ public sealed class Policy
         }
     }
 
+    /// <summary>同じ行の別の読み方を加える。メモに当たるか、メールなどに見えるなら、隠す側に倒す。</summary>
+    public void AddReading(string text, string other)
+    {
+        lock (_gate)
+        {
+            var e = GetOrAdd(text); var k = TextKey.Of(other);
+            if (k == TextKey.Of(text) || e.Readings.Contains(k) || e.Readings.Count >= 8) return;
+            e.Readings.Add(k);
+            if (e.Kind == Kind.Normal && LooksSensitive(k)) e.Kind = Kind.Sensitive;
+            _memoHit.Remove(TextKey.Of(text));
+        }
+    }
+
     public bool IsSeen(string key) { lock (_gate) return _entries.TryGetValue(key, out var e) && e.Seen; }
     public bool IsListItem(string key) { lock (_gate) return _entries.TryGetValue(key, out var e) && e.Group > 0; }
 
@@ -188,7 +203,7 @@ public sealed class Policy
 
     public List<Entry> Snapshot()
     {
-        lock (_gate) return _entries.Values.Select(e => new Entry { Text = e.Text, Decision = e.Decision, Alias = e.Alias, Kind = e.Kind, Seen = e.Seen, Group = e.Group }).ToList();
+        lock (_gate) return _entries.Values.Select(e => new Entry { Text = e.Text, Decision = e.Decision, Alias = e.Alias, Kind = e.Kind, Seen = e.Seen, Group = e.Group, Readings = e.Readings.ToList() }).ToList();
     }
 
     public MemoTerm? MemoHit(string key)
@@ -199,7 +214,9 @@ public sealed class Policy
             if (!_memoHit.TryGetValue(key, out var t))
             {
                 if (_memoHit.Count > 50_000) _memoHit.Clear();
-                _memoHit[key] = t = _memo.Match(key);
+                t = _memo.Match(key);
+                if (t is null && _entries.TryGetValue(key, out var e)) t = e.Readings.Select(_memo.Match).FirstOrDefault(m => m is not null);
+                _memoHit[key] = t;
             }
             return t;
         }

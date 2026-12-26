@@ -232,7 +232,15 @@ internal sealed class ControlWindow : Window
     {
         ApplyMemo();
         var shown = _policy.Snapshot().Where(e => _policy.Shows(TextKey.Of(e.Text)))
-            .Select(e => (e.Text, _policy.Memo.Near(e.Text)?.Word, Thumb(TextKey.Of(e.Text)))).ToList();
+            .Select(e => (e.Text, Warn(e), Thumb(TextKey.Of(e.Text)))).ToList();
+        string? Warn(Entry e)
+        {
+            var near = e.Readings.Append(e.Text).Select(t => _policy.Memo.Near(t)?.Word).FirstOrDefault(x => x is not null);
+            if (near is not null) return $"メモの「{near}」に似ています";
+            // 似た字をそろえても食い違うものだけ知らせる(ー と 一 の違いなどは、知らせても役に立たない)
+            var other = e.Readings.FirstOrDefault(t => Memo.Fold(t) != Memo.Fold(e.Text));
+            return other is null ? null : $"別の読み方:「{other}」";
+        }
         return new ConfirmWindow(shown, _policy.Memo.Terms.Count == 0);
     }
 
