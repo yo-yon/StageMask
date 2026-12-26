@@ -18,19 +18,21 @@ public sealed class Pipeline
     private const int Tile = 16;
     private readonly OcrFunc _ocr;
     private Frame? _prev;
+    private List<Segment> _raw = new();
     private List<Segment> _segs = new();
     private Published? _last;
     private bool _dirtyPolicy = true;
 
     public Policy Policy { get; }
     public IconMemory Icons { get; }
+    public LineMemory Lines { get; }
     public bool Rehearsal { get; set; }
     public double LastOcrMs { get; private set; }
     public double LastComposeMs { get; private set; }
     public IReadOnlyList<Segment> Segments => _segs;
     public event Action? NewText;
 
-    public Pipeline(OcrFunc ocr, Policy policy, IconMemory icons) { _ocr = ocr; Policy = policy; Icons = icons; }
+    public Pipeline(OcrFunc ocr, Policy policy, IconMemory icons, LineMemory lines) { _ocr = ocr; Policy = policy; Icons = icons; Lines = lines; }
 
     /// <summary>見せる・隠すの設定が変わったので、次の1枚を作り直す。</summary>
     public void Invalidate() => _dirtyPolicy = true;
@@ -39,13 +41,13 @@ public sealed class Pipeline
     public async Task<Published?> ProcessAsync(Frame f)
     {
         bool sized = _prev is not null && _prev.W == f.W && _prev.H == f.H;
-        var strips = sized ? ChangedStrips(_prev!, f, _segs) : new List<Box> { new(0, 0, f.W, f.H) };
+        var strips = sized ? ChangedStrips(_prev!, f, _raw) : new List<Box> { new(0, 0, f.W, f.H) };
         bool policy = _dirtyPolicy;
         if (strips.Count == 0 && !policy) return null;
         _dirtyPolicy = false;
 
         var sw = Stopwatch.StartNew();
-        var segs = sized ? _segs.Where(s => !strips.Any(b => b.Intersects(s.Box))).ToList() : new List<Segment>();
+        var segs = sized ? _raw.Where(s => !strips.Any(b => b.Intersects(s.Box))).ToList() : new List<Segment>();
         try
         {
             foreach (var b in strips)
@@ -58,11 +60,13 @@ public sealed class Pipeline
             throw;
         }
         LastOcrMs = sw.Elapsed.TotalMilliseconds;
-        _segs = segs;
+        _raw = segs;
+        sw.Restart();
+        var safe = Composer.SafeMask(f);
+        _segs = segs = Core.Lines.Merge(segs, safe, f.W, f.H);
         bool added = false;
         foreach (var s in segs) added |= Policy.Note(s.Text);
-        sw.Restart();
-        _last = Composer.Compose(f, segs, Policy, Icons, Rehearsal);
+        _last = Composer.Compose(f, safe, segs, Policy, Icons, Lines, Rehearsal);
         LastComposeMs = sw.Elapsed.TotalMilliseconds;
         _prev = f;
         if (added) NewText?.Invoke();

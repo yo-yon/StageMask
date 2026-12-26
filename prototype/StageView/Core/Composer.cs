@@ -27,22 +27,27 @@ public static class Composer
     public const int MinRun = 72;
     private const int Block = 64;
 
-    public static Published Compose(Frame src, IReadOnlyList<Segment> segs, Policy policy, IconMemory icons, bool learnIcons)
+    public static Published Compose(Frame src, bool[] safe, IReadOnlyList<Segment> segs, Policy policy, IconMemory icons, LineMemory lines, bool learn)
     {
         int w = src.W, h = src.H;
-        var safe = SafeMask(src);
         var baseImg = Underlay(src, safe);
 
         var shown = new List<Segment>();
         var hidden = new List<Segment>();
         foreach (var s in segs)
-            (policy.IsShown(s) && !HasUnreadGap(s, safe, w, h) ? shown : hidden).Add(s);
+        {
+            var hash = IconMemory.Hash(src, s.Line);
+            if (learn && !Lines.HasUnreadText(s, safe, w)) lines.Add(hash, s.Key);
+            var d = policy.DecisionOf(s.Key);
+            if (d is not (Decision.Hide or Decision.Alias) && lines.IsShown(hash, policy)) { shown.Add(s); Copy(src, baseImg, s.Line); }
+            else (policy.IsShown(s) && !HasUnreadGap(s, safe, w, h) ? shown : hidden).Add(s);
+        }
 
         foreach (var c in IconMemory.Find(safe, w, h))
         {
             if (segs.Any(s => s.Box.Intersects(c))) continue; // 文字として読めたものは絵として扱わない
             var hash = IconMemory.Hash(src, c);
-            if (learnIcons) icons.Add(hash);
+            if (learn) icons.Add(hash);
             if (icons.Contains(hash)) Copy(src, baseImg, c);
         }
 

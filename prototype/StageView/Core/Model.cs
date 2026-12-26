@@ -25,6 +25,8 @@ public readonly record struct Word(string Text, Box Box);
 public sealed record Segment(string Text, Box Box, IReadOnlyList<Word> Words)
 {
     public string Key { get; } = TextKey.Of(Text);
+    /// <summary>読めなかった部分も含む、目に見える行の範囲。</summary>
+    public Box Line { get; init; } = Box;
 }
 
 public static class TextKey
@@ -102,7 +104,10 @@ public sealed class Policy
 
     public List<Entry> Snapshot() { lock (_gate) return _entries.Values.Select(e => new Entry { Text = e.Text, Decision = e.Decision, Alias = e.Alias }).ToList(); }
 
-    public bool IsShown(Segment s) { lock (_gate) return _entries.TryGetValue(s.Key, out var e) && e.Decision == Decision.Show; }
+    public Decision DecisionOf(string key) { lock (_gate) return _entries.TryGetValue(key, out var e) ? e.Decision : Decision.Undecided; }
+
+    /// <summary>文字だけで見せてよいと言えるか。1文字だけの読み取りは、別の文字列の切れ端かもしれないので認めない(絵の照合に任せる)。</summary>
+    public bool IsShown(Segment s) => s.Key.Length > 1 && DecisionOf(s.Key) == Decision.Show;
 
     /// <summary>代わりに出す文字。null なら灰色の帯にする。</summary>
     public string? Substitute(Segment s)

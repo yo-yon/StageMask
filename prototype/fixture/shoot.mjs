@@ -8,7 +8,10 @@ for (const [name, w, h, k, d] of [['z100', 1920, 1080, 1, ''], ['z125', 1536, 86
     await pg.goto(pathToFileURL(path.resolve('flow.html')) + `?s=${s}&d=${d}`);
     await pg.screenshot({ path: path.join(dir, f + '.png') });
     // 重なりの下に隠れた文字は対象から外す
-    const items = await pg.evaluate(k => [...document.querySelectorAll('.p,.s')].map(e => { const r = e.getBoundingClientRect(); const vis = [0.1, 0.5, 0.9].every(t => { const x = document.elementFromPoint(r.x + r.width * t, r.y + r.height / 2); return x === e || e.contains(x) || x?.contains(e) && !x.closest('.dd') }); return vis ? { text: e.textContent, x: r.x * k, y: r.y * k, w: r.width * k, h: r.height * k, secret: e.className === 's' } : null }).filter(Boolean), k);
+    const items = await pg.evaluate(k => [...document.querySelectorAll('.p,.s')].flatMap(e => [...e.getClientRects()].map((r, n) => {
+      const vis = [0.1, 0.5, 0.9].some(t => { const x = document.elementFromPoint(r.x + r.width * t, r.y + r.height / 2); return x === e; });
+      return vis ? { text: e.textContent + (n ? `(${n + 1}行目)` : ''), x: r.x * k, y: r.y * k, w: r.width * k, h: r.height * k, secret: e.className === 's' } : null;
+    })).filter(Boolean), k);
     fs.writeFileSync(path.join(dir, f + '.json'), JSON.stringify(items));
   }
 }

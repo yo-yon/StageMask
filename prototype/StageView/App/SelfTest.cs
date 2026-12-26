@@ -27,14 +27,15 @@ internal static class SelfTest
         var ocr = new OcrReader();
         log.WriteLine($"OCR: {ocr.Language}  CPU: {Environment.ProcessorCount}");
         if (!ocr.Available) return 2;
-        int leaks = 0, secrets = 0, pub = 0, pubShown = 0, unread = 0;
+        int blindLeaks = 0, leaks = 0, secrets = 0, pub = 0, pubShown = 0, unread = 0;
         foreach (var dir in Directory.GetDirectories(input).OrderBy(x => x))
         {
             var files = Directory.GetFiles(dir, "*.png").OrderBy(x => x).ToList();
             var policy = new Policy();
             var icons = new IconMemory();
+            var lines = new LineMemory();
             // リハーサル: 1枚ずつ読み、見せてよい項目(試験用の正解)に重なる文字だけを「見せる」にする
-            var reh = new Pipeline(ocr.ReadAsync, policy, icons) { Rehearsal = true };
+            var reh = new Pipeline(ocr.ReadAsync, policy, icons, lines) { Rehearsal = true };
             foreach (var f in files.Where(f => Path.GetFileName(f).StartsWith("r")))
             {
                 var fr = Load(f); var items = Items(f);
@@ -42,7 +43,9 @@ internal static class SelfTest
                 foreach (var s in reh.Segments)
                     if (!items.Any(i => i.Secret && ToBox(i).Intersects(s.Box)) && items.Any(i => !i.Secret && ToBox(i).Intersects(s.Box))) policy.Set(s.Text, Decision.Show);
             }
-            var live = new Pipeline(ocr.ReadAsync, policy, icons);
+            var live = new Pipeline(ocr.ReadAsync, policy, icons, lines);
+            // OCR が何も読めなかった場合。それでも隠すべき文字が残らないこと
+            var blind = new Pipeline((_, _) => Task.FromResult(new List<IReadOnlyList<Word>>()), policy, icons, lines);
             foreach (var f in files.Where(f => Path.GetFileName(f).StartsWith("p")))
             {
                 var fr = Load(f); var items = Items(f);
@@ -50,6 +53,7 @@ internal static class SelfTest
                 var name = Path.GetFileName(dir) + "/" + Path.GetFileNameWithoutExtension(f);
                 if (p is null) { log.WriteLine($"{name}: 変化なし"); continue; }
                 Save(p, Path.Combine(output, Path.GetFileName(dir) + "_" + Path.GetFileName(f)));
+                var q = await blind.ProcessAsync(fr);
                 foreach (var i in items)
                 {
                     var b = ToBox(i).Clip(fr.W, fr.H);
@@ -58,6 +62,7 @@ internal static class SelfTest
                     if (i.Secret)
                     {
                         secrets++;
+                        if (q is not null && KeptInk(fr, q.Frame, b) > 0.005) { blindLeaks++; log.WriteLine($"  OCR 全滅時の漏れ: {i.Text}"); }
                         if (!live.Segments.Any(s => s.Box.Intersects(b))) { unread++; log.WriteLine($"  未読(消えていれば正常): {i.Text}"); }
                         if (kept > 0.005) { leaks++; log.WriteLine($"  漏れ {kept:P1}: {i.Text}"); }
                     }
@@ -68,7 +73,8 @@ internal static class SelfTest
             }
         }
         log.WriteLine($"合計: 隠すべき文字 {secrets} 件中 漏れ {leaks} 件(うち OCR が読めなかったもの {unread} 件) / 見せてよい文字 {pub} 件中 {pubShown} 件を表示");
-        return leaks == 0 && secrets > 0 ? 0 : 1;
+        log.WriteLine($"OCR が1文字も読めなかった場合の漏れ: {blindLeaks} 件");
+        return leaks == 0 && blindLeaks == 0 && secrets > 0 ? 0 : 1;
     }
 
     /// <summary>元の画像の文字の線(背景と明るさが大きく違う画素)のうち、出力にもそのまま残っている割合。</summary>
@@ -83,9 +89,24 @@ internal static class SelfTest
                 int d = Math.Abs(a.Px[i] - (int)(bg & 255)) + Math.Abs(a.Px[i + 1] - (int)((bg >> 8) & 255)) + Math.Abs(a.Px[i + 2] - (int)((bg >> 16) & 255));
                 if (d < 150) continue;
                 ink++;
-                if (Math.Abs(a.Px[i] - o.Px[i]) + Math.Abs(a.Px[i + 1] - o.Px[i + 1]) + Math.Abs(a.Px[i + 2] - o.Px[i + 2]) < 24) kept++;
+                if (Math.Abs(a.Px[i] - o.Px[i]) + Math.Abs(a.Px[i + 1] - o.Px[i + 1]) + Math.Abs(a.Px[i + 2] - o.Px[i + 2]) < 24 && !Flat(o, a, x, y, b)) kept++;
             }
         return ink == 0 ? 0 : (double)kept / ink;
+    }
+
+    /// <summary>出力が横に平らな一色(帯や背景)で、元はそうでない所か。色が偶然合っただけの画素を「残った」と数えないため。</summary>
+    private static bool Flat(Frame o, Frame a, int x, int y, Box b)
+    {
+        int Run(Frame f)
+        {
+            int c = (y * f.W + x) * 4, n = 1;
+            bool Same(int xx) { int i = (y * f.W + xx) * 4; return f.Px[i] == f.Px[c] && f.Px[i + 1] == f.Px[c + 1] && f.Px[i + 2] == f.Px[c + 2]; }
+            for (int xx = x - 1; xx >= b.X && Same(xx); xx--) n++;
+            for (int xx = x + 1; xx < b.Right && Same(xx); xx++) n++;
+            return n;
+        }
+        int r = Run(o);
+        return r >= Math.Min(24, b.W / 2) && r > Run(a) * 2;
     }
 
     private static Box ToBox(Item i) => new((int)i.X, (int)i.Y, (int)Math.Ceiling(i.W), (int)Math.Ceiling(i.H));

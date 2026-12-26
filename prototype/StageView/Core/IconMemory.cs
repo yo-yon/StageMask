@@ -56,9 +56,21 @@ public sealed class IconMemory
                     if (!safe[y * w + x]) { px0 = Math.Min(px0, x); px1 = Math.Max(px1, x); py0 = Math.Min(py0, y); py1 = Math.Max(py1, y); }
             var b = new Box(px0, py0, px1 - px0 + 1, py1 - py0 + 1);
             if (b.W > b.H * 1.5 || b.W < 3 || b.H < 3) continue;
+            if (HasNeighbor(safe, w, b)) continue; // 読み落とした文字列の中の1文字かもしれない。文字の隣のアイコンは行の絵(LineMemory)で扱う
             found.Add(b);
         }
         return found;
+    }
+
+    private static bool HasNeighbor(bool[] safe, int w, Box b)
+    {
+        int g = Math.Max(16, Math.Max(b.W, b.H) * 9 / 10);
+        for (int y = b.Y; y < b.Bottom; y++)
+        {
+            for (int x = Math.Max(0, b.X - g); x < b.X; x++) if (!safe[y * w + x]) return true;
+            for (int x = b.Right; x < Math.Min(w, b.Right + g); x++) if (!safe[y * w + x]) return true;
+        }
+        return false;
     }
 
     public static ulong Hash(Frame f, Box b)

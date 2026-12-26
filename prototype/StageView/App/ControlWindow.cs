@@ -37,6 +37,7 @@ internal sealed class ControlWindow : Window
     private readonly OcrReader _ocr = new();
     private readonly Policy _policy;
     private readonly IconMemory _icons;
+    private readonly LineMemory _lines;
     private readonly Pipeline _pipe;
     private readonly ObservableCollection<Row> _rows = new();
     private readonly HashSet<string> _known = new(StringComparer.Ordinal);
@@ -55,13 +56,13 @@ internal sealed class ControlWindow : Window
 
     public ControlWindow()
     {
-        (_policy, _icons) = ProfileStore.Load();
-        _pipe = new Pipeline(_ocr.ReadAsync, _policy, _icons) { Rehearsal = true };
+        (_policy, _icons, _lines) = ProfileStore.Load();
+        _pipe = new Pipeline(_ocr.ReadAsync, _policy, _icons, _lines) { Rehearsal = true };
         _pipe.NewText += () => Dispatcher.BeginInvoke(SyncRows);
         Title = "StageView 試作版"; Width = 640; Height = 760;
         Content = Build();
         SourceInitialized += (_, _) => Native.SetWindowDisplayAffinity(new WindowInteropHelper(this).Handle, Native.WDA_EXCLUDEFROMCAPTURE);
-        Closed += (_, _) => { Stop(); ProfileStore.Save(_policy, _icons); Application.Current.Shutdown(); };
+        Closed += (_, _) => { Stop(); ProfileStore.Save(_policy, _icons, _lines); Application.Current.Shutdown(); };
         _cursorTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
         _cursorTimer.Tick += (_, _) => Tick();
         FillMonitors();
@@ -166,7 +167,7 @@ internal sealed class ControlWindow : Window
         var a = _audience; _audience = null; a?.Close();
         _start.Content = "開始";
         _src.IsEnabled = _dst.IsEnabled = true;
-        ProfileStore.Save(_policy, _icons);
+        ProfileStore.Save(_policy, _icons, _lines);
     }
 
     private async Task Loop(ScreenSource src, CancellationToken ct)
