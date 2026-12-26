@@ -62,11 +62,18 @@ public sealed class IconMemory
         return found;
     }
 
+    /// <summary>
+    /// 行のうち、アイコンとして扱えるもの。行はすき間でつながった文字をまとめたものなので、
+    /// 単独で1つの行になった小さな形は、文字列の一部ではない。
+    /// </summary>
+    public static List<Box> FromLines(IEnumerable<Box> lines, bool[] flat, int w)
+        => lines.Where(b => b.W <= MaxSize && b.H <= MaxSize && IconShaped(flat, w, b)).ToList();
+
     /// <summary>アイコンの形か。正方形に近いか、「⌄」のように少し横長でも、ひと続きの1本の線だけでできているもの(2文字以上の文字列は含めない)。</summary>
     public static bool IconShaped(bool[] flat, int w, Box b)
     {
         if (b.W <= b.H * 1.5) return true;
-        if (b.W > b.H * 2.6 || b.W > MaxSize) return false;
+        if (b.W > b.H * 4 || b.W > MaxSize) return false;
         var seen = new bool[b.W * b.H];
         int groups = 0;
         var st = new Stack<int>();

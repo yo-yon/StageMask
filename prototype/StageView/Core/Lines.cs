@@ -12,7 +12,7 @@ public static class Lines
 {
     private const int Cw = 4, Ch = 2, MaxH = 110;
 
-    public static List<Box> Find(bool[] safe, int w, int h)
+    public static List<Box> Find(bool[] safe, byte[] under, int w, int h, List<Box>? ends = null)
     {
         int cw = (w + Cw - 1) / Cw, ch = (h + Ch - 1) / Ch;
         var on = new bool[cw * ch];
@@ -60,6 +60,7 @@ public static class Lines
                     }
             }
             var b = new Box(x0 * Cw, y0 * Ch, (x1 - x0 + 1) * Cw, (y1 - y0 + 1) * Ch);
+            if (IsFrameEnd(safe, under, w, h, b)) { ends?.Add(b.Inflate(1, 1).Clip(w, h)); continue; }
             if (b.H <= MaxH) parts.Add(b); // 写真や影などの大きなかたまりは文字の行ではない
         }
         // 横に並んだかたまりを、文字の高さ程度のすき間までつなぐ。変わらなくなるまで繰り返す
@@ -77,6 +78,7 @@ public static class Lines
                     int ov = Math.Min(r.Bottom, p.Bottom) - Math.Max(r.Y, p.Y), mn = Math.Min(r.H, p.H), mx = Math.Max(r.H, p.H);
                     if (p.X - r.Right > Math.Max(8, mx * 9 / 10) || ov * 2 < mn) continue;
                     if (r.Union(p).H > Math.Max(mx * 3 / 2, 12)) continue;
+                    if (Wall(under, w, h, r, p)) continue;
                     hit = i; break;
                 }
                 if (hit < 0) res.Add(p); else { res[hit] = res[hit].Union(p); again = true; }
@@ -84,6 +86,51 @@ public static class Lines
             parts = res;
         }
         return parts.Where(b => b.W >= 6 && b.H >= 6).Select(b => b.Clip(w, h)).ToList();
+    }
+
+    /// <summary>
+    /// アドレス欄などの、丸い枠の端か。縦長の細い線で、上の端と下の端の両方から、同じ側へ長い横線が伸びているものだけ。
+    /// </summary>
+    private static bool IsFrameEnd(bool[] flat, byte[] under, int w, int h, Box b)
+    {
+        if (b.H < 20 || b.H > 90 || b.W * 10 > b.H * 8) return false;
+        int n = 0;
+        for (int y = b.Y; y < Math.Min(h, b.Bottom); y++) for (int x = b.X; x < Math.Min(w, b.Right); x++) if (!flat[y * w + x]) n++;
+        if (n > (b.W + b.H) * 5) return false;
+        bool LineAt(int y, bool right)
+        {
+            for (int yy = Math.Max(1, y - 5); yy <= Math.Min(h - 2, y + 5); yy++)
+            {
+                int hit = 0;
+                for (int k = 6; k < 60; k += 6)
+                {
+                    int x = right ? b.Right + k : b.X - k;
+                    if (x < 0 || x >= w) break;
+                    int i = (yy * w + x) * 4;
+                    if (Differ(under, i, i - w * 4)) hit++;
+                }
+                if (hit >= 8) return true;
+            }
+            return false;
+        }
+        return (LineAt(b.Y, true) && LineAt(b.Bottom, true)) || (LineAt(b.Y, false) && LineAt(b.Bottom, false));
+    }
+
+    private static bool Differ(byte[] p, int i, int j) => Math.Abs(p[i] - p[j]) + Math.Abs(p[i + 1] - p[j + 1]) + Math.Abs(p[i + 2] - p[j + 2]) > 15;
+
+    /// <summary>2つのかたまりの間で背景の色が変わるか、枠線があるか。あれば別のボタン・別の窓なので、1つの行にしない。</summary>
+    private static bool Wall(byte[] under, int w, int h, Box a, Box b)
+    {
+        int y0 = Math.Max(a.Y, b.Y), y1 = Math.Min(Math.Min(a.Bottom, b.Bottom), h);
+        int x0 = Math.Max(0, Math.Min(a.Right, b.Right) - 2), x1 = Math.Min(w - 1, Math.Max(a.X, b.X) + 2);
+        if (y1 <= y0) return false;
+        foreach (int y in new[] { (y0 + y1) / 2, y0 + (y1 - y0) / 4 })
+            for (int x = x0 + 1; x <= x1; x++)
+            {
+                int i = (y * w + x) * 4, j = i - 4;
+                if (Math.Abs(under[i] - under[j]) + Math.Abs(under[i + 1] - under[j + 1]) + Math.Abs(under[i + 2] - under[j + 2]) > 15) return true;
+            }
+        return false;
     }
 
     /// <summary>OCR の単語を行に割り当てる。単語が1つもない行も、読めていない行として残す。</summary>

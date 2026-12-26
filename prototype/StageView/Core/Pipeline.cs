@@ -50,7 +50,7 @@ public sealed class Pipeline
 
         var sw = Stopwatch.StartNew();
         // 下絵づくりは OCR の結果を使わないので、同じ1枚に対して並行して進める
-        var masks = Task.Run(() => { var sf = Composer.SafeMask(f); var un = Composer.Underlay(f, sf); return (sf, un, Composer.FlatMask(f, sf, un)); });
+        var masks = Task.Run(() => { var sf = Surface.SafeMask(f); var un = Surface.Fill(f, sf); return (sf, un, Composer.StrokeMask(Composer.FlatMask(f, sf, un), un, f.W, f.H)); });
         var segs = sized ? _raw.Where(s => !strips.Any(b => b.Intersects(s.Box))).ToList() : new List<Segment>();
         try
         {
@@ -68,12 +68,13 @@ public sealed class Pipeline
         sw.Restart();
         var (safe, under, flat) = await masks;
         var before = sized ? _segs.Where(s => !s.Unread).ToList() : new List<Segment>();
-        segs = await Resolve(f, safe, flat, segs);
+        var ends = new List<Box>();
+        segs = await Resolve(f, under, flat, segs, ends);
         _segs = segs = MarkSplit(segs, Policy.Memo);
         bool added = false;
         if (Rehearsal) foreach (var g in Core.Lists.Opened(segs.Where(s => !s.Unread).ToList(), before, Policy)) Policy.NoteList(g);
         foreach (var s in segs) if (!s.Unread) added |= Policy.Note(s.Text, Rehearsal);
-        _last = Composer.Compose(f, safe, under, flat, segs, Policy, Icons, Rehearsal);
+        _last = Composer.Compose(f, safe, under, flat, ends, segs, Policy, Icons, Rehearsal);
         LastComposeMs = sw.Elapsed.TotalMilliseconds;
         _prev = f;
         if (added) NewText?.Invoke();
@@ -104,10 +105,10 @@ public sealed class Pipeline
     }
 
     /// <summary>行ごとに文字を決める。前に見た絵ならその時の文字を使い、リハーサル中に読めなかった行は切り出して読み直す。</summary>
-    private async Task<List<Segment>> Resolve(Frame f, bool[] safe, bool[] flat, List<Segment> read)
+    private async Task<List<Segment>> Resolve(Frame f, byte[] under, bool[] flat, List<Segment> read, List<Box> ends)
     {
         var res = new List<Segment>();
-        foreach (var s0 in Core.Lines.Assign(read, Core.Lines.Find(flat, f.W, f.H), f))
+        foreach (var s0 in Core.Lines.Assign(read, Core.Lines.Find(flat, under, f.W, f.H, ends), f))
         {
             var s = s0;
             var (text, done) = Lines.Find(s.Hash);
