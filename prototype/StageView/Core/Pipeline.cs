@@ -66,10 +66,12 @@ public sealed class Pipeline
         _raw = segs;
         sw.Restart();
         var safe = Composer.SafeMask(f);
-        _segs = segs = await Resolve(f, safe, segs);
+        var under = Composer.Underlay(f, safe);
+        var flat = Composer.FlatMask(f, safe, under);
+        _segs = segs = await Resolve(f, safe, flat, segs);
         bool added = false;
         foreach (var s in segs) if (!s.Unread) added |= Policy.Note(s.Text);
-        _last = Composer.Compose(f, safe, segs, Policy, Icons, Rehearsal);
+        _last = Composer.Compose(f, safe, under, flat, segs, Policy, Icons, Rehearsal);
         LastComposeMs = sw.Elapsed.TotalMilliseconds;
         _prev = f;
         if (added) NewText?.Invoke();
@@ -77,24 +79,24 @@ public sealed class Pipeline
     }
 
     /// <summary>行ごとに文字を決める。前に見た絵ならその時の文字を使い、リハーサル中に読めなかった行は切り出して読み直す。</summary>
-    private async Task<List<Segment>> Resolve(Frame f, bool[] safe, List<Segment> read)
+    private async Task<List<Segment>> Resolve(Frame f, bool[] safe, bool[] flat, List<Segment> read)
     {
         var res = new List<Segment>();
-        foreach (var s0 in Core.Lines.Assign(read, Core.Lines.Find(safe, f.W, f.H), f))
+        foreach (var s0 in Core.Lines.Assign(read, Core.Lines.Find(flat, f.W, f.H), f))
         {
             var s = s0;
             var text = Lines.Find(s.Hash);
             if (text is null)
             {
-                bool wide = s.Line.W > s.Line.H * 3 / 2; // 正方形に近いものはアイコンとして扱う
-                bool bad = Core.Lines.HasUnreadText(s, safe, f.W);
+                bool wide = !IconMemory.IconShaped(flat, f.W, s.Line); // 正方形に近いものはアイコンとして扱う
+                bool bad = Core.Lines.HasUnreadText(s, flat, f.W);
                 if (bad && wide && Rehearsal && s.Line.H >= 8 && _tried.Add(s.Hash))
                 {
                     var (img, k, pad) = Core.Lines.Enlarge(f, s.Line);
                     var ws = (await _ocr(img, new Box(0, 0, img.W, img.H))).SelectMany(l => l)
                         .Select(q => new Word(q.Text, new Box(s.Line.X + (q.Box.X - pad) / k, s.Line.Y + (q.Box.Y - pad) / k, Math.Max(1, q.Box.W / k), Math.Max(1, q.Box.H / k)))).ToList();
                     var again = Core.Lines.Make(ws, s.Line) with { Hash = s.Hash };
-                    if (!again.Unread && !Core.Lines.HasUnreadText(again, safe, f.W)) { s = again; bad = false; }
+                    if (!again.Unread && !Core.Lines.HasUnreadText(again, flat, f.W)) { s = again; bad = false; }
                     else text = TextKey.Picture(s.Hash);
                 }
                 if (!bad) text = s.Text;

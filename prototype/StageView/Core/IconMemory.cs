@@ -55,11 +55,39 @@ public sealed class IconMemory
                 for (int x = x0 * Cell; x < Math.Min(w, (x1 + 1) * Cell); x++)
                     if (!safe[y * w + x]) { px0 = Math.Min(px0, x); px1 = Math.Max(px1, x); py0 = Math.Min(py0, y); py1 = Math.Max(py1, y); }
             var b = new Box(px0, py0, px1 - px0 + 1, py1 - py0 + 1);
-            if (b.W > b.H * 1.5 || b.W < 3 || b.H < 3) continue;
+            if (b.W < 3 || b.H < 3 || !IconShaped(safe, w, b)) continue;
             if (HasNeighbor(safe, w, b)) continue; // 読み落とした文字列の中の1文字かもしれない。文字の隣のアイコンは行の絵(LineMemory)で扱う
             found.Add(b);
         }
         return found;
+    }
+
+    /// <summary>アイコンの形か。正方形に近いか、「⌄」のように少し横長でも、ひと続きの1本の線だけでできているもの(2文字以上の文字列は含めない)。</summary>
+    public static bool IconShaped(bool[] flat, int w, Box b)
+    {
+        if (b.W <= b.H * 1.5) return true;
+        if (b.W > b.H * 2.6 || b.W > MaxSize) return false;
+        var seen = new bool[b.W * b.H];
+        int groups = 0;
+        var st = new Stack<int>();
+        for (int i = 0; i < seen.Length; i++)
+        {
+            if (seen[i] || flat[(b.Y + i / b.W) * w + b.X + i % b.W]) continue;
+            if (++groups > 1) return false;
+            seen[i] = true; st.Push(i);
+            while (st.Count > 0)
+            {
+                int c = st.Pop(), cx = c % b.W, cy = c / b.W;
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int x = cx + dx, y = cy + dy;
+                        if (x < 0 || y < 0 || x >= b.W || y >= b.H || seen[y * b.W + x] || flat[(b.Y + y) * w + b.X + x]) continue;
+                        seen[y * b.W + x] = true; st.Push(y * b.W + x);
+                    }
+            }
+        }
+        return groups == 1;
     }
 
     private static bool HasNeighbor(bool[] safe, int w, Box b)

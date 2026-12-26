@@ -27,10 +27,11 @@ public static class Composer
     public const int MinRun = 72;
     private const int Block = 64;
 
-    public static Published Compose(Frame src, bool[] safe, IReadOnlyList<Segment> segs, Policy policy, IconMemory icons, bool learn)
+    public static Published Compose(Frame src, bool[] safe, byte[] baseImg, bool[] flat, IReadOnlyList<Segment> segs, Policy policy, IconMemory icons, bool learn)
     {
         int w = src.W, h = src.H;
-        var baseImg = Underlay(src, safe);
+        baseImg = (byte[])baseImg.Clone();
+        RestoreFrames(src, safe, flat, baseImg, segs);
 
         var shown = new List<Segment>();
         var hidden = new List<Segment>();
@@ -42,7 +43,7 @@ public static class Composer
             else hidden.Add(s);
         }
 
-        foreach (var c in IconMemory.Find(safe, w, h))
+        foreach (var c in IconMemory.Find(flat, w, h))
         {
             if (segs.Any(s => !s.Unread && s.Line.Intersects(c))) continue; // 文字として読めたものは絵として扱わない
             var hash = IconMemory.Hash(src, c);
@@ -128,7 +129,55 @@ public static class Composer
     private static bool Near(byte[] p, int a, int b)
         => Math.Abs(p[a] - p[b]) <= 3 && Math.Abs(p[a + 1] - p[b + 1]) <= 3 && Math.Abs(p[a + 2] - p[b + 2]) <= 3;
 
-    private static byte[] Underlay(Frame f, bool[] safe)
+    /// <summary>下絵と色がほとんど同じ所を true にする(背景・影など)。false の所が、文字やアイコンの線。行とアイコンの場所を探すのに使う。</summary>
+    public static bool[] FlatMask(Frame f, bool[] safe, byte[] under)
+    {
+        var p = f.Px; var r = new bool[safe.Length];
+        Parallel.For(0, f.H, y =>
+        {
+            for (int i = y * f.W; i < (y + 1) * f.W; i++)
+                r[i] = safe[i] || Math.Abs(p[i * 4] - under[i * 4]) + Math.Abs(p[i * 4 + 1] - under[i * 4 + 1]) + Math.Abs(p[i * 4 + 2] - under[i * 4 + 2]) < 24;
+        });
+        return r;
+    }
+
+    /// <summary>
+    /// 入力欄などの短い縦の枠線を戻す。文字の縦棒と間違えないよう、上下の端が同じ色の長い横線につながり、
+    /// そばに同じくらい背の高い文字の行がないものだけにする。
+    /// </summary>
+    private static void RestoreFrames(Frame f, bool[] safe, bool[] flat, byte[] dst, IReadOnlyList<Segment> segs)
+    {
+        int w = f.W, h = f.H; var p = f.Px;
+        Parallel.For(0, w, x =>
+        {
+            for (int y = 0; y < h;)
+            {
+                if (flat[y * w + x]) { y++; continue; }
+                int e = y + 1;
+                while (e < h && !flat[e * w + x] && Near(p, (e * w + x) * 4, (y * w + x) * 4)) e++;
+                if (e - y >= 26 && Joined(x, y, (y * w + x) * 4) && Joined(x, e - 1, (y * w + x) * 4) && Thin(x, (y + e) / 2)
+                    && !segs.Any(s => s.Line.H * 10 >= (e - y) * 6 && s.Line.Inflate(s.Line.H, 0).Intersects(new Box(x, y, 1, e - y))))
+                    for (int q = y; q < e; q++) Buffer.BlockCopy(p, (q * w + x) * 4, dst, (q * w + x) * 4, 4);
+                y = e;
+            }
+        });
+        bool Thin(int x, int y)
+        {
+            int t = 1;
+            for (int k = x - 1; k >= 0 && t < 5 && !flat[y * w + k]; k--) t++;
+            for (int k = x + 1; k < w && t < 5 && !flat[y * w + k]; k++) t++;
+            return t < 5;
+        }
+        bool Joined(int x, int y, int c)
+        {
+            for (int yy = Math.Max(0, y - 14); yy <= Math.Min(h - 1, y + 14); yy++)
+                for (int xx = Math.Max(0, x - 14); xx <= Math.Min(w - 1, x + 14); xx++)
+                    if (safe[yy * w + xx] && Near(p, (yy * w + xx) * 4, c)) return true;
+            return false;
+        }
+    }
+
+    public static byte[] Underlay(Frame f, bool[] safe)
     {
         int w = f.W, h = f.H;
         var src = f.Px;
