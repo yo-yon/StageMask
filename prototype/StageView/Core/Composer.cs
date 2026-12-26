@@ -53,7 +53,7 @@ public static class Composer
         var caps = new List<Caption>();
         var rows = segs.Where(s => !s.Unread).ToList();
         // 一覧の中は、名前の種類(サイト・帯など)を混ぜず「項目 N」にそろえる
-        var label = Lists.Find(rows).ToDictionary(r => r.Row, r => r.Label, ReferenceEqualityComparer.Instance);
+        var label = Lists.Find(rows).ToDictionary(r => r.Row, r => r.Label);
         foreach (var (row, _) in Lists.Find(rows)) if (hidden.Contains(row)) policy.NumberItem(row);
         foreach (var s in hidden)
         {

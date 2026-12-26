@@ -25,15 +25,18 @@ public static class Lines
                     if (safe[y * w + x]) { y++; continue; }
                     int e = y;
                     while (e < h && !safe[e * w + x]) e++;
-                    bool rule = e - y >= 26;
-                    for (int q = y; rule && q < e; q += 3)
+                    bool tall = e - y >= 26;
+                    for (int q = y; q < e; q++)
                     {
-                        int t = 1;
-                        for (int k = x - 1; k >= 0 && t < 4 && !safe[q * w + k]; k--) t++;
-                        for (int k = x + 1; k < w && t < 4 && !safe[q * w + k]; k++) t++;
-                        if (t >= 4) rule = false;
+                        if (tall)
+                        {
+                            int t = 1;
+                            for (int k = x - 1; k >= 0 && t < 5 && !safe[q * w + k]; k--) t++;
+                            for (int k = x + 1; k < w && t < 5 && !safe[q * w + k]; k++) t++;
+                            if (t < 5) continue;
+                        }
+                        on[q / Ch * cw + cx] = true;
                     }
-                    if (!rule) for (int q = y / Ch; q <= (e - 1) / Ch; q++) on[q * cw + cx] = true;
                     y = e;
                 }
         });
@@ -105,9 +108,33 @@ public static class Lines
             if (left.Count > 0) orphan.Add(Make(left, null));
         }
         var res = new List<Segment>();
-        for (int i = 0; i < lines.Count; i++) res.Add(Make(words[i] ?? new(), lines[i]));
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var ws = words[i] ?? new();
+            var rows = Rows(ws);
+            if (rows.Count < 2) { res.Add(Make(ws, lines[i])); continue; }
+            // 枠や影でつながって2行以上が1つになっていた。読めた単語の高さで分ける(左右は元の幅のまま調べ、読み落としを見逃さない)
+            foreach (var r in rows)
+            {
+                int y0 = Math.Max(lines[i].Y, r.Min(q => q.Box.Y) - 2), y1 = Math.Min(lines[i].Bottom, r.Max(q => q.Box.Bottom) + 2);
+                res.Add(Make(r, y1 > y0 ? new Box(lines[i].X, y0, lines[i].W, y1 - y0) : lines[i]));
+            }
+        }
         res.AddRange(orphan);
         return res.Select(s => s with { Hash = IconMemory.Hash(f, s.Line) }).ToList();
+    }
+
+    /// <summary>単語を、高さの重ならない行に分ける。</summary>
+    private static List<List<Word>> Rows(List<Word> ws)
+    {
+        var rows = new List<List<Word>>();
+        int bottom = int.MinValue;
+        foreach (var q in ws.OrderBy(q => q.Box.Y))
+        {
+            if (rows.Count == 0 || q.Box.Y >= bottom) { rows.Add(new()); bottom = q.Box.Bottom; }
+            rows[^1].Add(q); bottom = Math.Max(bottom, q.Box.Bottom);
+        }
+        return rows;
     }
 
     public static Segment Make(List<Word> ws, Box? line)
