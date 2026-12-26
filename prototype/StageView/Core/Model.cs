@@ -83,6 +83,7 @@ public sealed class Policy
     private readonly object _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _siteNo = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _itemNo = new(StringComparer.Ordinal);
 
     /// <summary>「まとめて見せる」の対象から外すもの(メール・URL・長い英数字)。1つずつ選べば見せられる。</summary>
     public static bool LooksSensitive(string text)
@@ -109,6 +110,9 @@ public sealed class Policy
     /// <summary>文字だけで見せてよいと言えるか。1文字だけの読み取りは、別の文字列の切れ端かもしれないので認めない(絵の照合に任せる)。</summary>
     public bool IsShown(Segment s) => s.Key.Length > 1 && DecisionOf(s.Key) == Decision.Show;
 
+    /// <summary>一覧の隠す行に番号を付ける。番号は文字ごとに覚えるので、スクロールしても、選んだ後の欄に出ても、同じ番号になる。</summary>
+    public void NumberItem(Segment s) { lock (_gate) if (!_itemNo.ContainsKey(s.Key)) _itemNo[s.Key] = _itemNo.Count + 1; }
+
     /// <summary>代わりに出す文字。null なら灰色の帯にする。</summary>
     public string? Substitute(Segment s)
     {
@@ -119,6 +123,7 @@ public sealed class Policy
                 if (e.Decision == Decision.Alias && e.Alias.Length > 0) return e.Alias;
                 if (e.Decision == Decision.Hide) return null;
             }
+            if (_itemNo.TryGetValue(s.Key, out var item)) return "項目 " + item;
             // 視聴者に「何の欄か」が伝わるように、形で分かるものは種類の名前にする
             if (s.Key.Contains('@')) return "user@example.com";
             if (Site.IsMatch(s.Key))

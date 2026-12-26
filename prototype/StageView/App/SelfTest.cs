@@ -69,7 +69,7 @@ internal static class SelfTest
                     else { pub++; if (kept > 0.9) pubShown++; else log.WriteLine($"  見せてよいが出ていない {kept:P0}: {i.Text}"); }
                 }
                 log.WriteLine($"{name} {fr.W}x{fr.H}: OCR {live.LastOcrMs:0}ms 合成 {live.LastComposeMs:0}ms 見せた {p.Shown} 置き換え {p.Replaced}");
-                foreach (var s in live.Segments) log.WriteLine($"    [{(policy.IsShown(s) ? "見" : "隠")}] {s.Text}");
+                foreach (var s in live.Segments) log.WriteLine($"    [{(policy.IsShown(s) ? "見" : "隠")}] {s.Text}{(policy.IsShown(s) ? "" : "  → " + (policy.Substitute(s) ?? "帯"))}");
             }
         }
         log.WriteLine($"合計: 隠すべき文字 {secrets} 件中 漏れ {leaks} 件(うち OCR が読めなかったもの {unread} 件) / 見せてよい文字 {pub} 件中 {pubShown} 件を表示");

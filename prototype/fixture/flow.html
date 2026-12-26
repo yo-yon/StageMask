@@ -7,7 +7,7 @@ nav div{padding:9px 6px;display:flex;gap:10px;align-items:center}svg{width:18px;
 h2{font-size:20px;margin:0 0 14px;font-weight:600}label{display:block;margin:16px 0 5px}
 .f{border:1px solid #8a8a8a;border-radius:4px;height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 10px}
 .dd{position:absolute;left:18px;right:18px;border:1px solid #c8c8c8;border-radius:4px;background:#fff;box-shadow:0 8px 16px #0003;z-index:5;max-height:330px;overflow:hidden}
-.dd div{padding:8px 10px}.dd .sel{background:#e8effc}
+.dd div{white-space:nowrap;padding:8px 10px}.dd .sel{background:#e8effc}
 .can{position:absolute;left:750px;right:0;top:48px;bottom:0}.card{position:absolute;left:70px;width:280px;height:64px;background:#fff;border:1px solid #ccc;border-radius:6px;padding:20px 14px;border-left:5px solid #0a7d7d}
 .toast{position:absolute;right:16px;bottom:16px;width:330px;background:#222;color:#fff;border-radius:6px;padding:14px;z-index:9}
 .dark body{background:#1b1b1b;color:#eee}.dark nav,.dark .pane,.dark .card,.dark .dd{background:#262626;border-color:#444}.dark .dd .sel{background:#33415c}
@@ -18,9 +18,9 @@ h2{font-size:20px;margin:0 0 14px;font-weight:600}label{display:block;margin:16p
 <div class="can"><div class="card" style="top:60px"><span class="p">項目が作成されたとき</span></div><div class="card" style="top:190px"><span class="p">承認の開始と待機</span></div><div class="card" style="top:320px"><span class="p">メールの送信</span></div></div><div id="toast"></div>
 <script>
 const q=new URLSearchParams(location.search),st=q.get('s');if(q.get('d'))document.documentElement.className='dark';
-const S=['サンプル商事 案件管理 - https://contoso.sharepoint.com/sites/sample-shoji','ダミー工業 契約書 - https://contoso.sharepoint.com/sites/dummy-kogyo','架空会計 決算 2026 - https://contoso.sharepoint.com/sites/kaku-fy26','営業部 - https://contoso.sharepoint.com/sites/sales','人事評価','テスト太郎の個人用サイト - https://contoso-my.sharepoint.com/personal/taro','M&A 検討(極秘)','経営会議 - https://contoso.sharepoint.com/sites/board','例題物産 移行 - https://contoso.sharepoint.com/sites/reidai'];
+const S=['サンプル商事 案件管理 - https://contoso.sharepoint.com/sites/sample-shoji','ダミー工業 契約書 - https://contoso.sharepoint.com/sites/dummy-kogyo','架空会計 決算 2026 - https://contoso.sharepoint.com/sites/kaku-fy26','営業部 - https://contoso.sharepoint.com/sites/sales','人事評価','テスト太郎 - https://contoso-my.sharepoint.com/personal/taro','M&A 検討(極秘)','経営会議 - https://contoso.sharepoint.com/sites/board','例題物産 移行 - https://contoso.sharepoint.com/sites/reidai'];
 const p=t=>`<span class="p">${t}</span>`,s=t=>`<span class="s">${t}</span>`,$=i=>document.getElementById(i);
-$('site').innerHTML=st==='chosen'?s(S[1]):p('サイトを選択してください');$('list').innerHTML=st==='chosen'?s('契約書一覧_ダミー工業'):p('リストを選択してください');
+$('site').innerHTML=(st==='chosen'||st==='toast')?s(S[1]):p('サイトを選択してください');$('list').innerHTML=(st==='chosen'||st==='toast')?s('契約書一覧_ダミー工業'):p('リストを選択してください');
 if(st==='open'||st==='scroll'){const o=st==='scroll'?3:0;$('dd').innerHTML='<div class="dd">'+(o?'':`<div class="sel">${p('カスタム値の入力')}</div>`)+S.slice(o,o+8).map(x=>`<div>${s(x)}</div>`).join('')+'</div>'}
 if(st==='toast')$('toast').innerHTML=`<div class="toast">${s('架空 次郎')}<br>${s('サンプル商事の見積、至急お願いします')}</div>`;
 </script></html>

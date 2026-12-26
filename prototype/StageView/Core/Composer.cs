@@ -54,6 +54,9 @@ public static class Composer
         foreach (var s in shown) Copy(src, baseImg, s.Box.Inflate(2, 2).Clip(w, h));
 
         var caps = new List<Caption>();
+        // 一覧の中は、名前の種類(サイト・帯など)を混ぜず「項目 N」にそろえる
+        var label = Lists.Find(segs).ToDictionary(r => r.Row, r => r.Label, ReferenceEqualityComparer.Instance);
+        foreach (var (row, _) in Lists.Find(segs)) if (hidden.Contains(row)) policy.NumberItem(row);
         foreach (var s in hidden)
         {
             var b = s.Box.Inflate(3, 3).Clip(w, h);
@@ -61,7 +64,7 @@ public static class Composer
             var (bg, fg) = Colors(src, b);
             Fill(baseImg, b, bg, w);
             var alias = policy.Substitute(s);
-            if (alias is not null) caps.Add(new Caption(b, alias, fg));
+            if (alias is not null) caps.Add(new Caption(label.TryGetValue(s, out var lb) ? lb.Inflate(3, 3).Clip(w, h) : b, alias, fg));
             else
             {
                 int bh = Math.Max(4, s.Box.H * 45 / 100);
